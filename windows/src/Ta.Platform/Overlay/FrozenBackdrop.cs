@@ -50,7 +50,36 @@ internal sealed class FrozenBackdrop : IDisposable
             Native.BitBlt(_back.Dc, r.Left, r.Top, r.Width, r.Height, _bright.Dc, r.Left, r.Top, Native.SRCCOPY);
         }
 
+        if (_layer is { } layer)
+        {
+            var d = _layerAt;
+            if (layer.Width == d.Width && layer.Height == d.Height)
+            {
+                Native.BitBlt(_back.Dc, d.Left, d.Top, d.Width, d.Height, layer.Dc, 0, 0, Native.SRCCOPY);
+            }
+            else
+            {
+                Native.SetStretchBltMode(_back.Dc, Native.HALFTONE);
+                Native.StretchBlt(_back.Dc, d.Left, d.Top, d.Width, d.Height,
+                    layer.Dc, 0, 0, layer.Width, layer.Height, Native.SRCCOPY);
+            }
+        }
+
         return _back.Dc;
+    }
+
+    private Surface? _layer;
+    private PixelRect _layerAt;
+
+    /// <summary>
+    /// 标注层（snapkit M3a）：已提交的标注渲染进选区后的整块图像，每帧盖在选区位置上。
+    /// 传 null 清除。图像尺寸与 <paramref name="destination"/> 不同时按比例缩放绘制。
+    /// </summary>
+    public void SetLayer(RgbaBitmap? image, PixelRect destination)
+    {
+        _layer?.Dispose();
+        _layer = image is null ? null : Surface.FromRgba(image, keep: 255);
+        _layerAt = destination;
     }
 
     /// <summary>读冻结帧（原亮度）在客户区坐标处的颜色。越界返回 false。</summary>
@@ -112,6 +141,8 @@ internal sealed class FrozenBackdrop : IDisposable
         _bright.Dispose();
         _dim.Dispose();
         _back.Dispose();
+        _layer?.Dispose();
+        _layer = null;
     }
 
     /// <summary>一块带 DC 的 32 位 DIB。</summary>

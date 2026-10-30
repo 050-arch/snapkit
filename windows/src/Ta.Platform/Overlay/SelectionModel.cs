@@ -98,6 +98,12 @@ public sealed class SelectionModel
     /// <summary>Idle 时鼠标下的吸附窗口。</summary>
     public PixelRect? HoverTarget { get; private set; }
 
+    /// <summary>
+    /// 选区锁定（snapkit M3a）：开始标注后选区不能再移动、拉伸或微调（对标微信），
+    /// 标注坐标因此始终相对同一个选区；右键也不再清除选区，避免误触丢掉标注。
+    /// </summary>
+    public bool IsLocked { get; set; }
+
     /// <summary>正在调整的部位（仅 Adjusting）。</summary>
     public SelectionHit AdjustingHit => Phase == SelectionPhase.Adjusting ? _adjusting : SelectionHit.None;
 
@@ -163,7 +169,7 @@ public sealed class SelectionModel
                 return true;
 
             case SelectionPhase.Selected:
-                var hit = HitTest(x, y);
+                var hit = IsLocked ? SelectionHit.None : HitTest(x, y);
                 if (hit == SelectionHit.None)
                 {
                     // 对标微信：已有选区时在选区外按下不重新框选（右键清除后才能重选）。
@@ -232,6 +238,11 @@ public sealed class SelectionModel
             return true;
         }
 
+        if (IsLocked)
+        {
+            return false;
+        }
+
         Reset();
         HoverTarget = TargetAt(cursorX, cursorY);
         return false;
@@ -240,7 +251,7 @@ public sealed class SelectionModel
     /// <summary>方向键微调：已有选区时整体平移，保持在边界内。</summary>
     public void Nudge(int dx, int dy)
     {
-        if (Phase != SelectionPhase.Selected || Selection is not { } rect)
+        if (Phase != SelectionPhase.Selected || IsLocked || Selection is not { } rect)
         {
             return;
         }

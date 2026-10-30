@@ -230,6 +230,15 @@ public sealed class CaptureCoordinator
                 return CaptureOutcome.Failed("截图失败");
             }
 
+            // snapkit M3a：把覆盖层上画的标注渲染进裁剪图。此后的所有动作（复制、保存、钉图、识别…）
+            // 拿到的都是带标注的图。与覆盖层预览同一个渲染器，所见即所得。
+            if (selectionResult.Annotations.Count > 0 && selectionResult.Selection.Width > 0)
+            {
+                var factor = cropped.Width / selectionResult.Selection.Width;
+                var annotations = Ta.Platform.Overlay.AnnotationGeometry.Scale(selectionResult.Annotations, factor);
+                cropped = Ta.Shell.Platform.PlatformSelectionOverlay.RenderAnnotations(cropped, annotations);
+            }
+
             // 9. action = 工具栏选择 ?? 模式配置 ?? .copyImage，并持久化 lastPostCaptureQuickAction（:188-189）。
             var action = ModeActionMapper.ResolveAction(
                 selectionResult.SelectedAction,

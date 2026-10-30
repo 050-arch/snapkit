@@ -36,15 +36,19 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
     private bool _disposed;
 
     /// <summary>
-    /// 操作栏（snapkit M2b，对标微信）：标注 | 智能 | 文件 | 取消 / 完成。
+    /// 操作栏（对标微信）：标注工具 | 智能 | 撤销 / 文件 | 取消 / 完成。
     /// 动作索引 = <see cref="CaptureQuickAction"/> 枚举值，完成时原样回传由 BeginAsync 映射。
     ///
-    /// 标注暂为一个按钮，打开现有的标注编辑器；M3 拆成矩形、椭圆、箭头、画笔、马赛克、文字、
-    /// 表情并直接在选区上画，届时再加撤销按钮。
+    /// snapkit M3a：标注工具直接在选区上画（不再打开独立编辑器），标注随复制/保存/钉图一起输出。
+    /// 文字与表情工具在 M3b 加入（文字需要输入法，另起输入窗口）。
     /// </summary>
     private static readonly ToolbarItem[] ToolbarItems =
     {
-        new(ToolbarIcon.Annotate, "标注", (int)CaptureQuickAction.Edit),
+        ToolbarItem.ForTool(AnnotationTool.Rectangle, ToolbarIcon.Rectangle, "矩形"),
+        ToolbarItem.ForTool(AnnotationTool.Ellipse, ToolbarIcon.Ellipse, "椭圆"),
+        ToolbarItem.ForTool(AnnotationTool.Arrow, ToolbarIcon.Arrow, "箭头"),
+        ToolbarItem.ForTool(AnnotationTool.Pen, ToolbarIcon.Pen, "画笔"),
+        ToolbarItem.ForTool(AnnotationTool.Mosaic, ToolbarIcon.Mosaic, "马赛克"),
 
         new(ToolbarIcon.Translate, "翻译", (int)CaptureQuickAction.TranslateText, StartsGroup: true),
         new(ToolbarIcon.ExtractText, "提取文字", (int)CaptureQuickAction.LocalOcr),
@@ -52,7 +56,8 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         new(ToolbarIcon.LongCapture, "长截图", (int)CaptureQuickAction.LongCapture),
         new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
 
-        new(ToolbarIcon.Save, "保存", (int)CaptureQuickAction.Save, StartsGroup: true),
+        new(ToolbarIcon.Undo, "撤销（Ctrl+Z）", ToolbarItem.UndoAction, StartsGroup: true),
+        new(ToolbarIcon.Save, "保存", (int)CaptureQuickAction.Save),
         new(ToolbarIcon.Pin, "钉在屏幕上", (int)CaptureQuickAction.Pin),
 
         new(ToolbarIcon.Cancel, "退出截图（Esc）", ToolbarItem.CancelAction, StartsGroup: true),
@@ -117,6 +122,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             SnapTargets = Task.Run(EnumerateSnapTargets),
 
             ToolbarItems = request.ShowsActionToolbar ? ToolbarItems : null,
+            AnnotationRenderer = RenderAnnotations,
         });
 
         OverlayOutcome outcome;
@@ -155,8 +161,17 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             $"[toolbar] outcome 动作索引={outcome.ToolbarActionIndex?.ToString() ?? "null"} "
             + $"映射={selectedAction?.ToString() ?? "null"}");
 
-        return SelectionResult.Selected(outcome.Selection, selectedAction, trigger);
+        return SelectionResult.Selected(outcome.Selection, selectedAction, trigger, outcome.Annotations);
     }
+
+    /// <summary>
+    /// 覆盖层的标注渲染器：Ta 现有的配方渲染器（snapkit M3a）。最终输出也用它（CaptureCoordinator），
+    /// 覆盖层上看到的与复制/保存的图逐像素一致。
+    /// </summary>
+    internal static Ta.Core.Imaging.RgbaBitmap RenderAnnotations(
+        Ta.Core.Imaging.RgbaBitmap source,
+        IReadOnlyList<Ta.Core.Agent.AnnotationOperation> annotations) =>
+        new Ta.Annotation.TaAgentAnnotationRenderer().Render(source, cropRect: null, annotations);
 
     /// <summary>
     /// 吸附目标：所有可见的普通顶层窗口（屏幕坐标，Z 序从上到下）。

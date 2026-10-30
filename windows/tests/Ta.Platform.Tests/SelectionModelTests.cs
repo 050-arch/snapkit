@@ -215,6 +215,20 @@ public class SelectionModelTests
     }
 
     [Fact]
+    public void 锁定后不能移动拉伸微调_右键也不清除选区()
+    {
+        var model = Drawn(100, 100, 300, 250);
+        model.IsLocked = true;
+
+        Assert.False(model.MouseDown(200, 170));
+        model.Nudge(5, 5);
+        Assert.False(model.RightClick(200, 200));
+
+        Assert.Equal(SelectionPhase.Selected, model.Phase);
+        Assert.Equal(new PixelRect(100, 100, 300, 250), model.Selection);
+    }
+
+    [Fact]
     public void 预设选区直接进入已选中()
     {
         var model = new SelectionModel(Screen);

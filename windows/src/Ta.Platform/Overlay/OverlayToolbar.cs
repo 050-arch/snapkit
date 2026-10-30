@@ -7,6 +7,12 @@ namespace Ta.Platform.Overlay;
 public enum ToolbarIcon
 {
     Annotate,
+    Rectangle,
+    Ellipse,
+    Arrow,
+    Pen,
+    Mosaic,
+    Undo,
     Translate,
     ExtractText,
     AiVision,
@@ -25,10 +31,89 @@ public enum ToolbarIcon
 /// <param name="Tooltip">悬停提示。</param>
 /// <param name="Action">动作索引，由宿主定义并映射回动作枚举；<see cref="CancelAction"/> 表示退出截图。</param>
 /// <param name="StartsGroup">是否在本按钮前画分组分隔线（对标微信：标注 | 智能 | 文件 | 取消/完成）。</param>
-public sealed record ToolbarItem(ToolbarIcon Icon, string Tooltip, int Action, bool StartsGroup = false)
+/// <param name="Tool">非 null 时这是一个标注工具开关（snapkit M3a），点击只切换工具，不结束截图。</param>
+public sealed record ToolbarItem(
+    ToolbarIcon Icon,
+    string Tooltip,
+    int Action,
+    bool StartsGroup = false,
+    AnnotationTool? Tool = null)
 {
     /// <summary>覆盖层本地处理的“取消”，不回传给宿主。</summary>
     public const int CancelAction = -1;
+
+    /// <summary>覆盖层本地处理的“撤销上一个标注”。</summary>
+    public const int UndoAction = -2;
+
+    /// <summary>标注工具按钮的动作占位（实际由 <see cref="Tool"/> 决定）。</summary>
+    public const int ToolAction = -3;
+
+    public static ToolbarItem ForTool(AnnotationTool tool, ToolbarIcon icon, string tooltip, bool startsGroup = false) =>
+        new(icon, tooltip, ToolAction, startsGroup, tool);
+}
+
+/// <summary>
+/// 标注工具的二级栏（snapkit M3a）：三档粗细 + 调色板（马赛克只有粗细）。
+/// 放在工具栏外侧（工具栏在选区下方时放在其下方，反之放在上方），左对齐当前工具按钮。
+/// </summary>
+public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect> Sizes, IReadOnlyList<PixelRect> Colors)
+{
+    public const int Cell = 26;
+    public const int Padding = 4;
+    public const int SectionSpacing = 9;
+    public const int Margin = 4;
+
+    public static int Height => Cell + Padding * 2;
+
+    public static OptionsBarLayout Compute(
+        ToolbarLayout toolbar,
+        PixelRect anchorButton,
+        int colorCount,
+        int screenWidth,
+        int screenHeight)
+    {
+        var width = Padding * 2 + AnnotationSession.SizeLevels * Cell
+                    + (colorCount > 0 ? SectionSpacing + colorCount * Cell : 0);
+
+        var x = Math.Clamp(anchorButton.Left - Padding, 4, Math.Max(4, screenWidth - width - 4));
+        var y = toolbar.IsAbove
+            ? toolbar.Bounds.Top - Margin - Height
+            : toolbar.Bounds.Bottom + Margin;
+
+        // 外侧放不下时贴到工具栏另一侧（例如工具栏已贴屏幕底边）。
+        if (y < 0 || y + Height > screenHeight)
+        {
+            y = toolbar.IsAbove ? toolbar.Bounds.Bottom + Margin : toolbar.Bounds.Top - Margin - Height;
+        }
+
+        var cursor = x + Padding;
+        var top = y + Padding;
+        var sizes = new List<PixelRect>();
+        for (var i = 0; i < AnnotationSession.SizeLevels; i++)
+        {
+            sizes.Add(new PixelRect(cursor, top, cursor + Cell, top + Cell));
+            cursor += Cell;
+        }
+
+        var colors = new List<PixelRect>();
+        if (colorCount > 0)
+        {
+            cursor += SectionSpacing;
+            for (var i = 0; i < colorCount; i++)
+            {
+                colors.Add(new PixelRect(cursor, top, cursor + Cell, top + Cell));
+                cursor += Cell;
+            }
+        }
+
+        return new OptionsBarLayout(new PixelRect(x, y, x + width, y + Height), sizes, colors);
+    }
+
+    public bool Contains(int x, int y) => Bounds.Contains(x, y);
+
+    public int HitSize(int x, int y) => Sizes.ToList().FindIndex(r => r.Contains(x, y));
+
+    public int HitColor(int x, int y) => Colors.ToList().FindIndex(r => r.Contains(x, y));
 }
 
 /// <summary>工具栏布局结果（覆盖层客户区坐标）。</summary>
@@ -127,7 +212,19 @@ internal static class ToolbarPainter
     private static readonly Font GlyphBoldFont = new("Microsoft YaHei", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
     private static readonly Font TooltipFont = new("Microsoft YaHei", 9f, FontStyle.Regular, GraphicsUnit.Point);
 
-    public static void Draw(Graphics g, ToolbarLayout layout, IReadOnlyList<ToolbarItem> items, int hover, int screenWidth)
+    private static readonly Color Active = Color.FromArgb(255, 214, 234, 255);
+    private static readonly Color Disabled = Color.FromArgb(255, 190, 190, 190);
+
+    /// <param name="activeTool">当前选中的标注工具，对应按钮画成按下状态。</param>
+    /// <param name="canUndo">撤销按钮是否可用（不可用时画成灰色）。</param>
+    public static void Draw(
+        Graphics g,
+        ToolbarLayout layout,
+        IReadOnlyList<ToolbarItem> items,
+        int hover,
+        int screenWidth,
+        AnnotationTool? activeTool = null,
+        bool canUndo = false)
     {
         var b = layout.Bounds;
         using (var path = RoundedRect(new RectangleF(b.Left, b.Top, b.Width, b.Height), 6))
@@ -149,16 +246,20 @@ internal static class ToolbarPainter
         for (var i = 0; i < items.Count; i++)
         {
             var r = layout.Buttons[i];
-            if (i == hover)
+            var item = items[i];
+            var enabled = item.Action != ToolbarItem.UndoAction || canUndo;
+            var pressed = item.Tool is { } tool && tool == activeTool;
+
+            if (pressed || (i == hover && enabled))
             {
                 using var hoverPath = RoundedRect(new RectangleF(r.Left, r.Top, r.Width, r.Height), 4);
-                using var hoverFill = new SolidBrush(Hover);
+                using var hoverFill = new SolidBrush(pressed ? Active : Hover);
                 g.FillPath(hoverFill, hoverPath);
             }
 
             // 图标在 20×20 的格子里绘制，居中于按钮。
             var box = new RectangleF(r.Left + (r.Width - 20) / 2f, r.Top + (r.Height - 20) / 2f, 20, 20);
-            DrawIcon(g, items[i].Icon, box);
+            DrawIcon(g, item.Icon, box, enabled ? null : Disabled);
         }
 
         if (hover >= 0 && hover < items.Count)
@@ -184,9 +285,79 @@ internal static class ToolbarPainter
         g.DrawString(text, TooltipFont, Brushes.White, x + 5, y + 2);
     }
 
-    private static void DrawIcon(Graphics g, ToolbarIcon icon, RectangleF box)
+    /// <summary>
+    /// 标注工具的二级栏：三档粗细（实心圆点大小递增）+ 调色板（选中的色块带外圈）。
+    /// </summary>
+    public static void DrawOptions(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hoverSize, int hoverColor)
     {
-        var color = icon switch
+        var b = layout.Bounds;
+        using (var path = RoundedRect(new RectangleF(b.Left, b.Top, b.Width, b.Height), 6))
+        using (var fill = new SolidBrush(Background))
+        using (var border = new Pen(Border, 1))
+        {
+            g.FillPath(fill, path);
+            g.DrawPath(border, path);
+        }
+
+        var swatch = session.ActiveTool == AnnotationTool.Mosaic ? IconColor : ToColor(session.Color);
+        for (var i = 0; i < layout.Sizes.Count; i++)
+        {
+            var r = layout.Sizes[i];
+            if (i == session.SizeLevel || i == hoverSize)
+            {
+                using var cell = RoundedRect(new RectangleF(r.Left + 1, r.Top + 1, r.Width - 2, r.Height - 2), 4);
+                using var cellFill = new SolidBrush(i == session.SizeLevel ? Active : Hover);
+                g.FillPath(cellFill, cell);
+            }
+
+            var diameter = 4 + i * 4f;
+            // 白色圆点在浅色底上看不见，改用图标色。
+            using var dot = new SolidBrush(swatch.ToArgb() == Color.White.ToArgb() ? IconColor : swatch);
+            g.FillEllipse(dot, r.Left + (r.Width - diameter) / 2f, r.Top + (r.Height - diameter) / 2f, diameter, diameter);
+        }
+
+        if (layout.Colors.Count > 0)
+        {
+            using var separator = new Pen(Border, 1);
+            var sx = layout.Colors[0].Left - OptionsBarLayout.SectionSpacing / 2;
+            g.DrawLine(separator, sx, b.Top + 8, sx, b.Bottom - 8);
+        }
+
+        for (var i = 0; i < layout.Colors.Count; i++)
+        {
+            var r = layout.Colors[i];
+            var color = ToColor(AnnotationSession.Palette[i]);
+            const float size = 16;
+            var left = r.Left + (r.Width - size) / 2f;
+            var top = r.Top + (r.Height - size) / 2f;
+
+            using (var fill = new SolidBrush(color))
+            {
+                g.FillRectangle(fill, left, top, size, size);
+            }
+
+            using (var edge = new Pen(Border, 1))
+            {
+                g.DrawRectangle(edge, left, top, size, size);
+            }
+
+            if (i == session.ColorIndex || i == hoverColor)
+            {
+                using var ring = new Pen(i == session.ColorIndex ? Color.FromArgb(255, 0, 122, 255) : Border, 2);
+                g.DrawRectangle(ring, left - 3, top - 3, size + 6, size + 6);
+            }
+        }
+    }
+
+    internal static Color ToColor(Ta.Core.Agent.AnnotationColor c) => Color.FromArgb(
+        (int)Math.Round(Math.Clamp(c.Alpha, 0, 1) * 255),
+        (int)Math.Round(Math.Clamp(c.Red, 0, 1) * 255),
+        (int)Math.Round(Math.Clamp(c.Green, 0, 1) * 255),
+        (int)Math.Round(Math.Clamp(c.Blue, 0, 1) * 255));
+
+    private static void DrawIcon(Graphics g, ToolbarIcon icon, RectangleF box, Color? overrideColor = null)
+    {
+        var color = overrideColor ?? icon switch
         {
             ToolbarIcon.Cancel => CancelColor,
             ToolbarIcon.Done => DoneColor,
@@ -201,6 +372,43 @@ internal static class ToolbarPainter
 
         switch (icon)
         {
+            case ToolbarIcon.Rectangle:
+                g.DrawRectangle(pen, x + 3.5f, y + 4.5f, 13, 11);
+                break;
+
+            case ToolbarIcon.Ellipse:
+                g.DrawEllipse(pen, x + 3, y + 4, 14, 12);
+                break;
+
+            case ToolbarIcon.Arrow:
+                // 右上方向的箭头：杆 + 两片箭羽
+                g.DrawLine(pen, P(4, 16), P(15.5f, 4.5f));
+                g.DrawLines(pen, new[] { P(9, 4.5f), P(15.5f, 4.5f), P(15.5f, 11) });
+                break;
+
+            case ToolbarIcon.Mosaic:
+                // 3×3 棋盘格
+                for (var row = 0; row < 3; row++)
+                {
+                    for (var col = 0; col < 3; col++)
+                    {
+                        if ((row + col) % 2 == 0)
+                        {
+                            g.FillRectangle(brush, x + 3.5f + col * 4.5f, y + 3.5f + row * 4.5f, 4.5f, 4.5f);
+                        }
+                    }
+                }
+
+                g.DrawRectangle(pen, x + 3.5f, y + 3.5f, 13.5f, 13.5f);
+                break;
+
+            case ToolbarIcon.Undo:
+                // 逆时针弯箭头
+                g.DrawArc(pen, x + 4, y + 5, 12, 11, 200, 250);
+                g.DrawLines(pen, new[] { P(3.5f, 5), P(4.8f, 9.5f), P(9, 8) });
+                break;
+
+            case ToolbarIcon.Pen:
             case ToolbarIcon.Annotate:
                 // 铅笔：斜向笔杆 + 笔尖 + 笔尾分隔线
                 g.DrawPolygon(pen, new[] { P(13.5f, 3.5f), P(16.5f, 6.5f), P(7f, 16f), P(3.5f, 16.5f), P(4f, 13f) });

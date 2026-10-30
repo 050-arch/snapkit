@@ -398,6 +398,14 @@ internal static class Native
 
     public const int COLORONCOLOR = 3;
 
+    // ── 修饰键（snapkit M3a：Ctrl+Z 撤销）──────────────────────────
+    public const int VK_CONTROL = 0x11;
+
+    [DllImport(User32)]
+    public static extern short GetAsyncKeyState(int vk);
+
+    public static bool IsKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
     // ── 剪贴板（snapkit M2：按 C 复制取色值）──────────────────────
     public const uint CF_UNICODETEXT = 13;
     public const uint GMEM_MOVEABLE = 0x0002;

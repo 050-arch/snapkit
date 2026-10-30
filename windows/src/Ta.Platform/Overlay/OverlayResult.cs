@@ -26,6 +26,15 @@ public readonly record struct OverlayOutcome
 
     public OverlayTrigger Trigger { get; private init; }
 
+    /// <summary>
+    /// 选区上画的标注（snapkit M3a），坐标是选区内局部的覆盖层客户区像素；没有标注时为空。
+    /// 宿主按“输出图宽 / 选区宽”缩放后渲染进最终图片。
+    /// </summary>
+    public IReadOnlyList<Ta.Core.Agent.AnnotationOperation> Annotations =>
+        _annotations ?? Array.Empty<Ta.Core.Agent.AnnotationOperation>();
+
+    private IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? _annotations { get; init; }
+
     public static OverlayOutcome Cancelled() => new()
     {
         WasCancelled = true,
@@ -35,11 +44,13 @@ public readonly record struct OverlayOutcome
     public static OverlayOutcome Selected(
         RectD rect,
         OverlayTrigger trigger,
-        int? toolbarActionIndex = null) => new()
+        int? toolbarActionIndex = null,
+        IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? annotations = null) => new()
     {
         Selection = rect,
         Trigger = trigger,
         ToolbarActionIndex = toolbarActionIndex,
+        _annotations = annotations,
     };
 
     public override string ToString() => WasCancelled
@@ -93,6 +104,14 @@ public sealed class OverlayOptions
     /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举（snapkit M2b 起为图标按钮）。
     /// </summary>
     public IReadOnlyList<ToolbarItem>? ToolbarItems { get; init; }
+
+    /// <summary>
+    /// 标注渲染器（snapkit M3a）：(选区原图, 标注) → 带标注的图。由宿主注入 Ta 现有的配方渲染器，
+    /// 覆盖层用它渲染已提交的标注，保证屏幕上看到的与最终输出逐像素一致。
+    /// （Ta.Annotation 依赖 Ta.Platform，这里不能反向引用，只能注入。）
+    /// null 时工具栏里的标注工具不可用。
+    /// </summary>
+    public Func<Ta.Core.Imaging.RgbaBitmap, IReadOnlyList<Ta.Core.Agent.AnnotationOperation>, Ta.Core.Imaging.RgbaBitmap>? AnnotationRenderer { get; init; }
 }
 
 /// <summary>

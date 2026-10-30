@@ -46,6 +46,52 @@ internal sealed class OverlayState
     /// <summary>悬停按钮索引；-1 = 无。</summary>
     public int ToolbarHover { get; set; } = -1;
 
+    // ── 标注（snapkit M3a）──
+
+    public AnnotationSession Annotations { get; } = new();
+
+    /// <summary>
+    /// 标注是否可用：需要宿主注入渲染器，且有冻结帧（标注层画在冻结帧背景上）。
+    /// </summary>
+    public bool AnnotationsEnabled =>
+        Options.AnnotationRenderer is not null && Options.FrozenFrame is not null && Backdrop is not null;
+
+    /// <summary>当前工具的二级栏布局；没有选中工具或工具栏不可见时为 null。</summary>
+    public OptionsBarLayout? OptionsBar
+    {
+        get
+        {
+            if (Toolbar is not { } toolbar || Annotations.ActiveTool is not { } tool)
+            {
+                return null;
+            }
+
+            var index = Options.ToolbarItems!.ToList().FindIndex(i => i.Tool == tool);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var colors = tool == AnnotationTool.Mosaic ? 0 : AnnotationSession.Palette.Count;
+            return OptionsBarLayout.Compute(toolbar, toolbar.Buttons[index], colors, ScreenWidth, ScreenHeight);
+        }
+    }
+
+    public int OptionsHoverSize { get; set; } = -1;
+
+    public int OptionsHoverColor { get; set; } = -1;
+
+    /// <summary>马赛克实时预览用的纹理：选区整块像素化后的图（客户区像素），首次用马赛克时生成。</summary>
+    public System.Drawing.TextureBrush? MosaicPreview { get; set; }
+
+    public System.Drawing.Bitmap? MosaicPreviewImage { get; set; }
+
+    /// <summary>冻结帧像素 / 覆盖层客户区像素。100% 缩放时为 1。</summary>
+    public double FrameScale => Options.FrozenFrame is { } frame ? (double)frame.Width / ScreenWidth : 1;
+
+    /// <summary>当前选区（选区为空时返回 default）。</summary>
+    public PixelRect SelectionOrEmpty => Model.Selection ?? default;
+
     /// <summary>当前选区换算为屏幕像素坐标；无选区时为 null。</summary>
     public Ta.Core.Capture.RectD? ScreenSelection() =>
         Model.Selection is { IsEmpty: false } r

@@ -87,6 +87,15 @@ public readonly record struct SelectionResult
 
     public OverlayTrigger Trigger { get; private init; }
 
+    /// <summary>
+    /// 在覆盖层里直接画的标注（snapkit M3a），坐标为选区内局部的覆盖层像素；没有标注时为空。
+    /// 由 CaptureCoordinator 缩放到裁剪图像素后渲染进图片。
+    /// </summary>
+    public IReadOnlyList<Ta.Core.Agent.AnnotationOperation> Annotations =>
+        _annotations ?? Array.Empty<Ta.Core.Agent.AnnotationOperation>();
+
+    private IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? _annotations { get; init; }
+
     public static SelectionResult Cancelled() => new()
     {
         WasCancelled = true,
@@ -96,11 +105,13 @@ public readonly record struct SelectionResult
     public static SelectionResult Selected(
         RectD selection,
         CaptureQuickAction? selectedAction = null,
-        OverlayTrigger trigger = OverlayTrigger.Drag) => new()
+        OverlayTrigger trigger = OverlayTrigger.Drag,
+        IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? annotations = null) => new()
     {
         Selection = selection,
         SelectedAction = selectedAction,
         Trigger = trigger,
+        _annotations = annotations,
     };
 }
 

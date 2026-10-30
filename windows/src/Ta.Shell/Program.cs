@@ -274,18 +274,12 @@ internal static class Program
 
         // ── 快捷键（设置窗改键后经文件监视自动重载）──────────────────────────
         using var hotKeys = new PlatformHotKeyService(new HotKeysSettingsStoreAdapter(settings));
-        settings.Changed += () =>
-        {
-            try
-            {
-                Log("设置文件变化 → 重载快捷键。");
-                hotKeys.Reload();
-            }
-            catch (Exception error)
-            {
-                Log($"重载快捷键失败：{error.Message}");
-            }
-        };
+
+        // snapkit M5：Changed 在文件监视器的后台线程触发，而 RegisterHotKey 必须在拥有消息窗口的
+        // 线程（本 STA 主线程）上调用 —— 上游直接在回调里 Reload，跨线程注册失败，改键不生效
+        // （Ta Windows v0.1.0 已知缺陷）。这里只记一个标志，由下面的主循环在本线程上重载。
+        var hotKeysReloadPending = 0;
+        settings.Changed += () => Interlocked.Exchange(ref hotKeysReloadPending, 1);
 
         // ── 编排层 ───────────────────────────────────────────────────────────
         var resultTextWindow = new UI.ResultTextWindow(clipboard);
@@ -416,6 +410,20 @@ internal static class Program
             //   2. 全局快捷键的 WM_HOTKEY —— 它投到本线程的队列，不泵就收不到
             tray.ServiceTransientDismissal();
             hotKeys.Pump();
+
+            if (Interlocked.Exchange(ref hotKeysReloadPending, 0) == 1)
+            {
+                try
+                {
+                    hotKeys.Reload();
+                    Log("设置文件变化 → 已在主线程重载快捷键：" + string.Join(", ",
+                        hotKeys.ActiveShortcuts.Select(pair => $"{pair.Key}={pair.Value}")));
+                }
+                catch (Exception error)
+                {
+                    Log($"重载快捷键失败：{error.Message}");
+                }
+            }
 
             // 转发来的启动参数（设置窗「开始截图」等），在 STA 主线程执行。
             while (forwardedCommands.TryDequeue(out var forwarded))

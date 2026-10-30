@@ -30,6 +30,14 @@
 
   <ItemGroup>
     <!--
+      snapkit M5：Agent 页的“立即清理”“清除记录”直接操作 Shell 写下的真实审计文件与截图缓存，
+      复用 Ta.AgentBridge 的存储实现（它只依赖 Ta.Core）。
+    -->
+    <ProjectReference Include="..\Ta.AgentBridge\Ta.AgentBridge.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
       全局 using：设置界面几乎每个文件都要用 WPF 基础类型与领域模型，
       统一声明可以少写几十行样板。SwiftUI 那边是 import AppKit / import SwiftUI 一次搞定。
     -->

@@ -88,6 +88,9 @@ public sealed class TaServices
             // 经 --capture-* 参数（配合 Shell 单实例转发）通知它拉起截图。
             Capture = new ShellCaptureLauncher(),
             ScreenCapturePermission = new WindowsScreenCapturePermissionService(),
+
+            // snapkit M5：真实的审计文件与截图缓存（上游为内存假实现，清理按钮名不副实）。
+            AgentBridge = persist ? new LocalAgentBridge() : new Fakes.FakeAgentBridge(),
         };
     }
 

@@ -156,7 +156,11 @@ public sealed class JsonFileSettingsStore : ISettingsStore
                 System.IO.Directory.CreateDirectory(directory);
             }
 
-            System.IO.File.WriteAllText(_path, JsonSerializer.Serialize(_values, SerializerOptions));
+            // snapkit M5：原子写（先写临时文件再改名替换）。常驻 Shell 监视着这个文件，
+            // 直接覆盖写时它可能读到半截 JSON。
+            var temporary = _path + ".tmp";
+            System.IO.File.WriteAllText(temporary, JsonSerializer.Serialize(_values, SerializerOptions));
+            System.IO.File.Move(temporary, _path, overwrite: true);
         }
         catch (Exception)
         {

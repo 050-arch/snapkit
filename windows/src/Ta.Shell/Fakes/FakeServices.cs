@@ -203,6 +203,30 @@ public sealed class FakeOcrService : IOcrService
         return Task.FromResult(NextResult);
     }
 
+    /// <summary>逐行结果。默认把 <see cref="NextResult"/> 的每一行平均铺满整图高度。</summary>
+    public IReadOnlyList<OcrLine>? NextLines { get; set; }
+
+    public Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(RgbaBitmap image, CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"RecognizeLines({image.Width}×{image.Height})");
+
+        if (ThrowOnRecognize is { } error)
+        {
+            return Task.FromException<IReadOnlyList<OcrLine>>(error);
+        }
+
+        if (NextLines is { } preset)
+        {
+            return Task.FromResult(preset);
+        }
+
+        var texts = NextResult.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        IReadOnlyList<OcrLine> lines = texts
+            .Select((text, i) => new OcrLine(text, new Ta.Core.Capture.RectD(0, (double)i / texts.Length, 1, 1.0 / texts.Length), NextResult.Confidence))
+            .ToList();
+        return Task.FromResult(lines);
+    }
+
     public void Prewarm() => PrewarmCount++;
 }
 
@@ -297,6 +321,21 @@ public sealed class FakeTranslationService : ITranslationService
         }
 
         return Task.FromResult($"{NextText}（视觉模型）");
+    }
+
+    public Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
+        IReadOnlyList<string> segments,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"TranslateSegments({segments.Count})");
+
+        if (ThrowOnTranslate is { } error)
+        {
+            return Task.FromException<IReadOnlyList<string?>>(error);
+        }
+
+        IReadOnlyList<string?> translated = segments.Select(s => (string?)$"[译]{s}").ToList();
+        return Task.FromResult(translated);
     }
 }
 
@@ -401,6 +440,18 @@ public sealed class FakeScreenshotExporter : IScreenshotExporter
         }
 
         return Task.FromResult(NextPath);
+    }
+
+    public Task<string> QuickSaveAsync(RgbaBitmap image, string baseName, CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"QuickSave({image.Width}×{image.Height}, {baseName})");
+
+        if (ThrowOnSave is { } error)
+        {
+            return Task.FromException<string>(error);
+        }
+
+        return Task.FromResult(NextPath ?? $@"C:\Users\ta\Pictures\snapkit\{baseName}.png");
     }
 
     public Task<IReadOnlyList<string>?> SaveManyAsync(

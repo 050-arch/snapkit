@@ -59,8 +59,11 @@ public sealed record CaptureSettings
     /// <summary>多模态任务模板。默认 <c>general</c>。</summary>
     public string MultimodalTaskTemplate { get; init; } = "general";
 
-    /// <summary>翻译模式。默认 <c>textOnly</c>。</summary>
-    public TranslationMode TranslationDefaultMode { get; init; } = TranslationMode.TextOnly;
+    /// <summary>
+    /// 翻译模式。snapkit 默认 <c>fullImage</c>（译文覆盖在原位，对标微信）；上游 Ta 默认 <c>textOnly</c>。
+    /// 用户在设置里显式选了 textOnly 时仍按 textOnly。
+    /// </summary>
+    public TranslationMode TranslationDefaultMode { get; init; } = TranslationMode.FullImage;
 
     /// <summary>本地识别不可用时是否回退视觉模型。默认 true。</summary>
     public bool TranslationUsesVisionFallback { get; init; } = true;
@@ -105,7 +108,7 @@ public sealed record CaptureSettings
             MultimodalTaskTemplate = store.ReadString(SettingKeys.MultimodalTaskTemplate, "general"),
 
             TranslationDefaultMode = ParseTranslationMode(
-                store.ReadString(SettingKeys.TranslationDefaultMode, "textOnly")),
+                store.ReadString(SettingKeys.TranslationDefaultMode, "fullImage")),
 
             TranslationUsesVisionFallback = store.ReadBool(SettingKeys.TranslationUsesVisionFallback, true),
         };

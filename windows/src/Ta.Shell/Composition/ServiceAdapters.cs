@@ -55,6 +55,34 @@ public sealed class FileScreenshotExporter : IScreenshotExporter
         return Task.FromResult<IReadOnlyList<string>?>(paths);
     }
 
+    /// <summary>
+    /// 快速保存的默认目录（snapkit M4）：「图片」库下的 snapkit 文件夹，不存在时创建。
+    /// </summary>
+    public static string DefaultDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "snapkit");
+
+    /// <inheritdoc />
+    public Task<string> QuickSaveAsync(
+        RgbaBitmap image,
+        string baseName,
+        CancellationToken cancellationToken = default)
+    {
+        var directory = DefaultDirectory;
+        Directory.CreateDirectory(directory);
+
+        var fileName = BuildFileName(baseName, "png");
+        var target = Path.Combine(directory, fileName);
+
+        // 同一秒内连按两次 Ctrl+S：追加序号，不覆盖上一张。
+        for (var suffix = 2; File.Exists(target); suffix++)
+        {
+            target = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(fileName)}-{suffix}.png");
+        }
+
+        _encoder.Save(image, target);
+        return Task.FromResult(target);
+    }
+
     private static string BuildFileName(string suggestedBaseName, string extension)
     {
         var baseName = string.IsNullOrWhiteSpace(suggestedBaseName)

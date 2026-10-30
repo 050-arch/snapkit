@@ -96,11 +96,25 @@ public sealed record OcrRequestOptions
 /// <c>VisionOCRService</c>。翻译链路的本地识别也走这个接口
 /// （<c>CaptureCoordinator.swift:686</c>）。
 /// </summary>
+/// <summary>
+/// 一行带位置的 OCR 文字（snapkit M4：原位翻译用）。
+/// <see cref="Box"/> 是归一化坐标（0…1），**原点左上、Y 向下**。
+/// </summary>
+public sealed record OcrLine(string Text, RectD Box, double Confidence);
+
 public interface IOcrService
 {
     Task<OcrResult> RecognizeAsync(
         RgbaBitmap image,
         OcrRequestOptions options,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 识别并返回逐行文字与位置（snapkit M4：原位翻译要把译文画回每一行原来的位置）。
+    /// 不合并换行，语言列表与翻译链路一致（空 = 引擎默认）。
+    /// </summary>
+    Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(
+        RgbaBitmap image,
         CancellationToken cancellationToken = default);
 
     /// <summary>预热引擎。对应 Mac 版 prewarmIfNeeded()（AppModel.swift:73）。</summary>
@@ -173,6 +187,14 @@ public interface ITranslationService
     /// <summary>把图片直接交给视觉模型识别并翻译（本地 OCR 不可用时的回退）。</summary>
     Task<string> TranslateImageAsync(
         RgbaBitmap image,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 逐段翻译（snapkit M4：原位翻译）。一次请求带全部段落，返回与输入等长的列表；
+    /// 某段没有译文时对应位置为 null。
+    /// </summary>
+    Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
+        IReadOnlyList<string> segments,
         CancellationToken cancellationToken = default);
 
     /// <summary>本地识别失败时是否允许回退到视觉模型。对应 configuration.usesVisionFallback。</summary>
@@ -330,6 +352,15 @@ public interface IScreenshotExporter
     Task<IReadOnlyList<string>?> SaveManyAsync(
         IReadOnlyList<RgbaBitmap> images,
         string suggestedBaseName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 快速保存（snapkit M4，覆盖层里 Ctrl+S）：不弹对话框，直接存进默认目录，
+    /// 文件名 = 基础名 + 时间戳（重名时追加序号）。返回文件路径。
+    /// </summary>
+    Task<string> QuickSaveAsync(
+        RgbaBitmap image,
+        string baseName,
         CancellationToken cancellationToken = default);
 }
 

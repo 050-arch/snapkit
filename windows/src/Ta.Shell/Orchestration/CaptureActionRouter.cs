@@ -187,6 +187,7 @@ public sealed class CaptureActionRouter
                 CaptureQuickAction.Multimodal => await MultimodalAsync(request, cancellationToken),
                 CaptureQuickAction.TranslateText => await TranslateTextAsync(request, cancellationToken),
                 CaptureQuickAction.Save => await SaveAsync(request, cancellationToken),
+                CaptureQuickAction.QuickSave => await QuickSaveAsync(request, cancellationToken),
                 CaptureQuickAction.Edit => await EditAsync(request, cancellationToken),
                 CaptureQuickAction.Beautify => Beautify(),
                 // localOCR 是兜底分支：Mac 版把它写在 if 链的最后（:494-616）。
@@ -311,6 +312,28 @@ public sealed class CaptureActionRouter
         _resultText?.ShowProcessing(
             "截图翻译", $"目标语言：{_translation.TargetLanguage} · 正在识别文字…");
 
+        // snapkit M4：原位翻译（默认）—— 译文按行画回原位置，钉在原选区上方。
+        // 失败（没识别到带位置的行、逐段翻译失败等）时退回下面的纯文字翻译，保证总有结果。
+        var mode = _settings is null ? TranslationMode.TextOnly : CaptureSettings.Load(_settings).TranslationDefaultMode;
+        if (mode != TranslationMode.TextOnly)
+        {
+            try
+            {
+                if (await TranslateInPlaceAsync(request, mode, cancellationToken) is { } inPlace)
+                {
+                    return inPlace;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                Ta.Shell.Program.Log($"原位翻译失败，退回文字翻译: {error.GetType().Name}: {error.Message}");
+            }
+        }
+
         string translated;
         string? sourceText;
         try
@@ -347,6 +370,66 @@ public sealed class CaptureActionRouter
         Show(ResultBarKind.Success, "翻译结果已复制",
             $"{translated.Length} 个字符 · {_translation.TargetLanguage}", autoHide: true);
         return CaptureOutcome.Completed("翻译结果已复制");
+    }
+
+    /// <summary>
+    /// 原位翻译（snapkit M4）：本地 OCR 逐行取字和位置 → 一次请求逐段翻译 →
+    /// Ta.Translate 的回写渲染器把译文画回每一行原来的位置 → 钉在原选区上方（整图模式尺寸不变，
+    /// 正好盖住原文）。译文全文同时复制到剪贴板，结果窗显示原文与译文对照。
+    ///
+    /// 返回 null 表示这条路走不通（没有可翻译的行），由调用方退回纯文字翻译。
+    /// </summary>
+    private async Task<CaptureOutcome?> TranslateInPlaceAsync(
+        ActionRequest request,
+        TranslationMode mode,
+        CancellationToken cancellationToken)
+    {
+        var lines = await _ocr.RecognizeLinesAsync(request.Image, cancellationToken);
+        if (lines.Count == 0)
+        {
+            return null;
+        }
+
+        Show(ResultBarKind.Processing, $"正在翻译 {lines.Count} 行文字…",
+            $"使用 {_translation.SelectedTextModelName} · 原图不会发送给文字模型", autoHide: false);
+        _resultText?.ShowProcessing("截图翻译", $"正在逐行翻译 {lines.Count} 行…");
+
+        var translations = await _translation.TranslateSegmentsAsync(lines.Select(l => l.Text).ToList(), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var translatedLines = lines
+            .Zip(translations, (line, text) => (line, text))
+            .Where(pair => !string.IsNullOrWhiteSpace(pair.text))
+            .Select(pair => new Ta.Translate.TranslatedOcrLine(
+                pair.line.Text, pair.text!, pair.line.Box, (float)pair.line.Confidence))
+            .ToList();
+
+        if (translatedLines.Count == 0)
+        {
+            return null;
+        }
+
+        var rendered = new Ta.Translate.TranslatedImageRenderer().Render(
+            request.Image,
+            translatedLines,
+            mode == TranslationMode.Bilingual
+                ? Ta.Translate.ScreenshotTranslationMode.BilingualImage
+                : Ta.Translate.ScreenshotTranslationMode.FullImage,
+            _translation.TargetLanguage);
+
+        _pins.Pin(rendered, request.Selection);
+
+        var sourceText = string.Join("\n", translatedLines.Select(l => l.SourceText));
+        var translatedText = string.Join("\n", translatedLines.Select(l => l.TranslatedText));
+        var copied = await CommitTextAsync(translatedText, request, cancellationToken);
+
+        _resultText?.Show(
+            "翻译结果 → " + _translation.TargetLanguage,
+            $"{translatedLines.Count} 行 · 译文已覆盖在原位" + (copied ? " · 已复制到剪贴板" : ""),
+            sourceText + "\n\n" + new string('─', 28) + "\n\n" + translatedText);
+        Show(ResultBarKind.Success, "译文已覆盖在原位",
+            $"{translatedLines.Count} 行 · {_translation.TargetLanguage}" + (copied ? " · 已复制" : ""), autoHide: true);
+        return CaptureOutcome.Completed("译文已覆盖在原位");
     }
 
     /// <summary>
@@ -438,6 +521,29 @@ public sealed class CaptureActionRouter
         catch (Exception error)
         {
             Ta.Shell.Program.Log($"保存失败: {error.GetType().FullName}: {error.Message}");
+            Show(ResultBarKind.Failure, "保存失败", error.Message, autoHide: false);
+            return CaptureOutcome.Failed("保存失败");
+        }
+    }
+
+    /// <summary>快速保存（snapkit M4）：直接存进默认目录，结果条显示文件名。</summary>
+    private async Task<CaptureOutcome> QuickSaveAsync(
+        ActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var path = await _exporter.QuickSaveAsync(request.Image, "snapkit", cancellationToken);
+            Show(ResultBarKind.Success, "已保存到图片/snapkit", Path.GetFileName(path), autoHide: true);
+            return CaptureOutcome.Completed("截图已保存");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception error)
+        {
+            Ta.Shell.Program.Log($"快速保存失败: {error.GetType().FullName}: {error.Message}");
             Show(ResultBarKind.Failure, "保存失败", error.Message, autoHide: false);
             return CaptureOutcome.Failed("保存失败");
         }

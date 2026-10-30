@@ -121,6 +121,8 @@ internal static class PinInterop
     public const byte FVIRTKEY = 0x01;
     public const byte FNOINVERT = 0x02;
     public const ushort VK_C = 0x43;
+    public const ushort VK_S = 0x53;
+    public const ushort VK_ESCAPE = 0x1B;
     public const ushort VK_W = 0x57;
     public const ushort VK_0 = 0x30;
     public const ushort VK_OEM_4 = 0xDB;   // [

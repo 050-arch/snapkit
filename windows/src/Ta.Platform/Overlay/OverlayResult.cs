@@ -106,6 +106,11 @@ public sealed class OverlayOptions
     public IReadOnlyList<ToolbarItem>? ToolbarItems { get; init; }
 
     /// <summary>
+    /// Ctrl+S 对应的动作索引（snapkit M4：快速保存到默认目录）。null 时 Ctrl+S 不归覆盖层处理。
+    /// </summary>
+    public int? QuickSaveAction { get; init; }
+
+    /// <summary>
     /// 标注渲染器（snapkit M3a）：(选区原图, 标注) → 带标注的图。由宿主注入 Ta 现有的配方渲染器，
     /// 覆盖层用它渲染已提交的标注，保证屏幕上看到的与最终输出逐像素一致。
     /// （Ta.Annotation 依赖 Ta.Platform，这里不能反向引用，只能注入。）

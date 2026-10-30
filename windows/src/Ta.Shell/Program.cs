@@ -245,7 +245,11 @@ internal static class Program
         var translation = new ProviderTranslationService(catalog, settings);
 
         var editor = new InlineAnnotationEditor();
-        using var pins = new PinControllerAdapter();
+        // snapkit M4：钉图右键菜单“保存图片…”走与截图“保存”同一个另存为流程。
+        using var pins = new PinControllerAdapter(new Ta.Pinning.PinnedImageController(new Ta.Pinning.PinnedImageOptions
+        {
+            SaveImage = image => exporter.SaveAsync(image, "snapkit-pin").GetAwaiter().GetResult(),
+        }));
         using var longSession = new LongCaptureSessionAdapter(() => capture);
 
         var agentBridge = BuildAgentBridge(

@@ -48,7 +48,6 @@ public sealed class ResultTextWindow : IDisposable
     private const uint WS_EX_TOPMOST = 0x0000_0008;
 
     private const uint ES_MULTILINE = 0x0004;
-    private const uint ES_READONLY = 0x0400;
     private const uint ES_AUTOVSCROLL = 0x0040;
     private const uint ES_AUTOHSCROLL = 0x0080;
 
@@ -68,6 +67,9 @@ public sealed class ResultTextWindow : IDisposable
     private const uint WM_APP_SHOW = 0x8001;
     private const uint WM_TIMER = 0x0113;
     private const uint AutoCloseTimerId = 1;
+    private const long EN_SETFOCUS = 0x0100;
+    private const long EN_CHANGE = 0x0300;
+    private const uint ES_WANTRETURN = 0x1000;
     private const int AutoCloseSeconds = 30;
 
     private const int HTCLIENT = 1;
@@ -194,6 +196,25 @@ public sealed class ResultTextWindow : IDisposable
 
     public void Dispose() => Close();
 
+    /// <summary>正文框当前内容（用户可能改过）；读不到时退回原始识别结果。只在泵线程调用。</summary>
+    private string ReadEditText()
+    {
+        if (_edit == IntPtr.Zero)
+        {
+            return _fullText;
+        }
+
+        var length = Native.GetWindowTextLengthW(_edit);
+        if (length <= 0)
+        {
+            return string.Empty;
+        }
+
+        var buffer = new char[length + 1];
+        var read = Native.GetWindowTextW(_edit, buffer, buffer.Length);
+        return new string(buffer, 0, read);
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // 泵线程 —— 以下成员只在该线程访问
     // ─────────────────────────────────────────────────────────────────────
@@ -311,8 +332,9 @@ public sealed class ResultTextWindow : IDisposable
         _edit = Native.CreateWindowEx(
             0, "EDIT", _fullText,
             // 只留纵向滚动 + 自动换行（横向滚动条视觉噪音大，实测观感差）。
+            // snapkit M4：可编辑（上游只读）—— 识别结果常要改一两个字再用，「复制全文」复制改后的内容。
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
-            | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+            | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
             0, 0, 0, 0, _hwnd, (IntPtr)IdEdit, instance, IntPtr.Zero);
         var copyButton = Native.CreateWindowEx(
             0, "BUTTON", "复制全文", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -520,11 +542,19 @@ public sealed class ResultTextWindow : IDisposable
                     break;
                 }
 
+                // 用户开始编辑（获得焦点或内容变化）→ 取消自动关闭，免得改到一半窗口没了。
+                var notification = ((long)wParam >> 16) & 0xFFFF;
+                if (id == IdEdit && (notification == EN_SETFOCUS || notification == EN_CHANGE))
+                {
+                    Native.KillTimer(hwnd, AutoCloseTimerId);
+                    break;
+                }
+
                 if (id == IdCopy)
                 {
                     try
                     {
-                        self._clipboard.Write(new ClipboardPayload(self._fullText));
+                        self._clipboard.Write(new ClipboardPayload(self.ReadEditText()));
                         Native.SetWindowTextW(Native.GetDlgItem(hwnd, IdCopy), "已复制 ✓");
                     }
                     catch
@@ -790,6 +820,12 @@ public sealed class ResultTextWindow : IDisposable
 
         [DllImport("user32.dll")]
         public static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextW(IntPtr hwnd, [Out] char[] buffer, int maxCount);
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hwnd);

@@ -92,6 +92,9 @@ public enum CaptureQuickAction
     /// 由 CaptureCoordinator 直接接管，不经 CaptureActionRouter，也不记为“上次动作”。
     /// </summary>
     LongCapture,
+
+    /// <summary>快速保存到默认目录，不弹对话框（snapkit M4，覆盖层里 Ctrl+S）。</summary>
+    QuickSave,
 }
 
 public static class CaptureQuickActionExtensions
@@ -108,6 +111,7 @@ public static class CaptureQuickActionExtensions
         CaptureQuickAction.Save => "save",
         CaptureQuickAction.Beautify => "beautify",
         CaptureQuickAction.LongCapture => "longCapture",
+        CaptureQuickAction.QuickSave => "quickSave",
         _ => action.ToString(),
     };
 

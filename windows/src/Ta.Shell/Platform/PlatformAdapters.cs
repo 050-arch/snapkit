@@ -59,7 +59,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
 
         new(ToolbarIcon.Undo, "撤销（Ctrl+Z）", ToolbarItem.UndoAction, StartsGroup: true),
-        new(ToolbarIcon.Save, "保存", (int)CaptureQuickAction.Save),
+        new(ToolbarIcon.Save, "保存（Ctrl+S 直接存到 图片/snapkit）", (int)CaptureQuickAction.Save),
         new(ToolbarIcon.Pin, "钉在屏幕上", (int)CaptureQuickAction.Pin),
 
         new(ToolbarIcon.Cancel, "退出截图（Esc）", ToolbarItem.CancelAction, StartsGroup: true),
@@ -124,6 +124,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             SnapTargets = Task.Run(EnumerateSnapTargets),
 
             ToolbarItems = request.ShowsActionToolbar ? ToolbarItems : null,
+            QuickSaveAction = (int)CaptureQuickAction.QuickSave,
             AnnotationRenderer = RenderAnnotations,
         });
 

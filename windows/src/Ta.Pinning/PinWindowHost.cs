@@ -434,6 +434,31 @@ internal sealed class PinWindowHost : IDisposable
     }
 
     /// <summary>
+    /// 保存钉图当前（裁剪后）的图像（snapkit M4）。交给宿主注入的 <see cref="PinnedImageOptions.SaveImage"/>
+    /// （另存为对话框 + 编码由应用层负责）；没有注入时什么也不做。传出去的是一份拷贝，归调用方所有。
+    /// </summary>
+    internal void SaveImage(PinnedImageWindow window)
+    {
+        if (_options.SaveImage is not { } save)
+        {
+            return;
+        }
+
+        var rect = window.State.EffectiveImageRect;
+        var image = window.Source;
+        var copy = image.Crop(rect.Left, rect.Top, rect.Width, rect.Height);
+
+        try
+        {
+            save(copy);
+        }
+        catch (Exception)
+        {
+            // 保存失败（取消、磁盘满等）不影响钉图本身。
+        }
+    }
+
+    /// <summary>
     /// 把钉图当前（裁剪后）的图像写进剪贴板。对应 Mac 的 onCopy（:166-172）。
     /// 必须在宿主线程调用 —— OpenClipboard 的属主窗口在这里。
     /// </summary>
@@ -502,6 +527,12 @@ internal sealed class PinWindowHost : IDisposable
                 (ushort)(PinMenuSpec.CommandIdBase + (int)item.Command)));
         }
 
+        // snapkit M4：Esc 也关闭钉图（与 w 等价，对标微信/Snipaste 的习惯）。
+        entries.Add(new PinInterop.ACCEL(
+            PinInterop.FVIRTKEY | PinInterop.FNOINVERT,
+            PinInterop.VK_ESCAPE,
+            (ushort)(PinMenuSpec.CommandIdBase + (int)PinCommand.ClosePin)));
+
         return entries.Count == 0
             ? IntPtr.Zero
             : PinInterop.CreateAcceleratorTable(entries.ToArray(), entries.Count);
@@ -510,6 +541,7 @@ internal sealed class PinWindowHost : IDisposable
     private static ushort KeyEquivalentToVirtualKey(string keyEquivalent) => keyEquivalent switch
     {
         "c" => PinInterop.VK_C,
+        "s" => PinInterop.VK_S,
         "w" => PinInterop.VK_W,
         "0" => PinInterop.VK_0,
         "[" => PinInterop.VK_OEM_4,

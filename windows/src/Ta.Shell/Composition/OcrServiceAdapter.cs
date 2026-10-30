@@ -135,6 +135,27 @@ public sealed class ConfiguredOcrServiceAdapter : IOcrService
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(
+        RgbaBitmap image,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _inner
+            .RecognizeAsync(image, Array.Empty<string>(), mergeWrappedLines: false, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Ta.OCR 的 bbox 是 Mac 约定（左下原点、Y 向上），换成左上原点再交给翻译回写渲染器。
+        return result.Document.Blocks
+            .SelectMany(block => block.Lines)
+            .Where(line => !string.IsNullOrWhiteSpace(line.Text))
+            .Select(line =>
+            {
+                var (left, top, width, height) = line.BoundingBox.ToTopLeft();
+                return new OcrLine(line.Text, new Ta.Core.Capture.RectD(left, top, width, height), line.Confidence);
+            })
+            .ToList();
+    }
+
+    /// <inheritdoc />
     public void Prewarm() => _inner.PrewarmIfNeeded();
 
     private static OcrContentType MapContentType(CaptureContentType contentType) => contentType switch

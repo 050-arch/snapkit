@@ -261,6 +261,33 @@ public sealed class ProviderTranslationService : ITranslationService
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
+        IReadOnlyList<string> segments,
+        CancellationToken cancellationToken = default)
+    {
+        var profile = RequireProfile();
+        var source = _settings.ReadString(SettingKeys.TranslationSourceLanguage, "自动检测");
+        var request = segments.Select((text, index) => new Ta.AI.TranslationSourceSegment(index, text)).ToList();
+
+        var results = await _client
+            .TranslateSegmentsAsync(
+                profile.BaseUrl,
+                profile.TextModel,
+                profile.ApiKey,
+                request,
+                source,
+                TargetLanguage,
+                MapKind(profile.Kind),
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        var byId = results.ToDictionary(r => r.Id, r => r.Text);
+        return segments
+            .Select((_, index) => byId.TryGetValue(index, out var text) && !string.IsNullOrEmpty(text) ? text : null)
+            .ToList();
+    }
+
     private ProviderCatalog.ActiveProfile RequireProfile() =>
         _catalog.ActiveTranslation()
         ?? throw new InvalidOperationException(

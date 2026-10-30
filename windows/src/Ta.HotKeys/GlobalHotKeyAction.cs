@@ -107,6 +107,19 @@ public static class GlobalHotKeyActions
     /// </summary>
     public static HotKeyShortcut DefaultShortcut(this GlobalHotKeyAction action)
     {
+        // snapkit：像微信截图一样只占一个好记的键 —— Alt+A 进入框选，
+        // 框选后在工具栏里选取字 / 翻译 / 钉图 / 长截图等。其余动作默认未设置，可在设置里按需绑定。
+        return action == GlobalHotKeyAction.InteractiveCapture
+            ? new HotKeyShortcut(0x41, HotKeyModifiers.Alt, "A")
+            : HotKeyShortcut.Unassigned;
+    }
+
+    /// <summary>
+    /// 上游 Ta 的默认键（Mac 版 ⌘⌥⇧1..6 → Ctrl+Alt+Shift+1..6）。
+    /// 只用于识别并迁移旧配置，见 <see cref="HotKeyPreferences.ForgetLegacyDefaults"/>。
+    /// </summary>
+    public static HotKeyShortcut LegacyDefaultShortcut(this GlobalHotKeyAction action)
+    {
         // 单一来源：先按 Mac 版给出 Carbon 码，再过翻译表，确保两平台键面一致。
         var (carbonKey, label) = action switch
         {

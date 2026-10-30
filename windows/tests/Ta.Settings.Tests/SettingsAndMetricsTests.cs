@@ -185,35 +185,35 @@ public sealed class WindowMetricsTests
         Assert.Equal(52, Ta.Settings.UI.Tabs.ModelsPage.StepConnectorHeight);
     }
 
-    /// <summary>6 个全局快捷键的默认键（参考文档 §4.2）。</summary>
+    /// <summary>snapkit 默认：只有「通用截图」= Alt+A，其余未设置（与主程序 Ta.HotKeys 一致）。</summary>
     [Fact]
-    public void DefaultHotKeys_MatchDocument()
+    public void DefaultHotKeys_OnlyInteractiveCaptureIsAltA()
     {
         Assert.Equal(
             new[]
             {
-                ("intelligentCapture", "1"),
-                ("interactiveCapture", "2"),
-                ("imageCapture", "3"),
-                ("pinCapture", "4"),
-                ("longCapture", "5"),
-                ("translationCapture", "6"),
+                ("intelligentCapture", "未设置"),
+                ("interactiveCapture", "Alt+A"),
+                ("imageCapture", "未设置"),
+                ("pinCapture", "未设置"),
+                ("longCapture", "未设置"),
+                ("translationCapture", "未设置"),
             },
-            GlobalHotKeyActions.All.Select(a => (GlobalHotKeyActions.Raw(a), GlobalHotKeyActions.DefaultShortcut(a).KeyLabel)));
+            GlobalHotKeyActions.All.Select(a => (GlobalHotKeyActions.Raw(a), GlobalHotKeyActions.DefaultShortcut(a).DisplayText)));
     }
 
-    /// <summary>默认修饰键统一是 Win+Alt+Shift（对应 Mac 的 cmd|option|shift，无 control）。</summary>
+    /// <summary>设置窗与主程序的默认键必须一致（上游曾不一致：设置显示 Win+Alt+Shift，主程序注册 Ctrl+Alt+Shift）。</summary>
     [Fact]
-    public void DefaultHotKeys_UseThreeModifiersWithoutControl()
+    public void DefaultHotKeys_MatchShellRegistration()
     {
-        const HotKeyModifiers expected = HotKeyModifiers.Win | HotKeyModifiers.Alt | HotKeyModifiers.Shift;
         foreach (var action in GlobalHotKeyActions.All)
         {
-            Assert.Equal(expected, GlobalHotKeyActions.DefaultShortcut(action).Modifiers);
+            var settings = GlobalHotKeyActions.DefaultShortcut(action);
+            var shell = Ta.HotKeys.GlobalHotKeyActions.DefaultShortcut(
+                Enum.Parse<Ta.HotKeys.GlobalHotKeyAction>(action.ToString()));
+            Assert.Equal(shell.VirtualKey, settings.VirtualKey);
+            Assert.Equal((uint)shell.Modifiers, (uint)settings.Modifiers);
         }
-
-        // 与 Mac 版 displayText 同构的符号串（顺序 ⌃⇧⌥⌘，Win→⌘）：⇧⌥⌘N
-        Assert.Equal("⇧⌥⌘1", GlobalHotKeyActions.DefaultShortcut(GlobalHotKeyAction.IntelligentCapture).MacParitySymbolicText);
     }
 
     /// <summary>每个标签页都必须有可渲染的图标几何（防止图标几何写错后静默变空白）。</summary>

@@ -21,6 +21,15 @@ public readonly record struct HotKeyShortcut
         KeyLabel = keyLabel ?? throw new ArgumentNullException(nameof(keyLabel));
     }
 
+    /// <summary>
+    /// 未设置（snapkit：除「通用截图」外的动作默认不占全局键）。VK 为 0，不会被注册。
+    /// </summary>
+    public static HotKeyShortcut Unassigned { get; } = new(0, HotKeyModifiers.None, string.Empty);
+
+    /// <summary>是否未设置。</summary>
+    [JsonIgnore]
+    public bool IsUnassigned => VirtualKey == 0;
+
     /// <summary>Windows 虚拟键码（VK_*）。</summary>
     public ushort VirtualKey { get; }
 
@@ -41,6 +50,7 @@ public readonly record struct HotKeyShortcut
     {
         get
         {
+            if (IsUnassigned) return "未设置";
             var parts = new List<string>(4);
             if (Modifiers.HasFlag(HotKeyModifiers.Control)) parts.Add("Ctrl");
             if (Modifiers.HasFlag(HotKeyModifiers.Alt)) parts.Add("Alt");

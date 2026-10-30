@@ -128,7 +128,9 @@ public sealed class TranslationPage : TaTabPage
                     new TaFieldRow("默认翻译方式", modePicker),
                     visionFallback,
                     TaPrimitives.Text(
-                        $"快捷键 {translationShortcut.DisplayText} 始终执行“翻译文字并复制”。",
+                        translationShortcut.IsUnassigned
+                            ? "“截图翻译”可在快捷键页绑定一个专用快捷键，按下后始终执行“翻译文字并复制”。"
+                            : $"快捷键 {translationShortcut.DisplayText} 始终执行“翻译文字并复制”。",
                         Brand.TaTypography.Caption2,
                         Brand.TaBrushes.MutedInk)),
                 new Thickness(14),

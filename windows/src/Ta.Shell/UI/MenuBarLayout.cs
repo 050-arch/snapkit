@@ -330,10 +330,14 @@ public static class MenuBarLayout
     public static IReadOnlyList<MenuActionEntry> BuildEntries(
         IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut>? shortcuts = null)
     {
-        string Shortcut(GlobalHotKeyAction action) =>
-            (shortcuts is not null && shortcuts.TryGetValue(action, out var value)
-                ? value.DisplayText
-                : action.DefaultShortcut().DisplayText);
+        string Shortcut(GlobalHotKeyAction action)
+        {
+            var shortcut = shortcuts is not null && shortcuts.TryGetValue(action, out var value)
+                ? value
+                : action.DefaultShortcut();
+            // snapkit：未设置的动作在菜单里不显示键位。
+            return shortcut.IsUnassigned ? string.Empty : shortcut.DisplayText;
+        }
 
         return new[]
         {

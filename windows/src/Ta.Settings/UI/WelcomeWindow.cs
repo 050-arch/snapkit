@@ -337,7 +337,11 @@ public sealed class WelcomeWindow : Window
         var badge = TaPrimitives.Capsule(Brand.TaBrushes.Paper20, Brand.TaBrushes.Paper67);
         badge.Child = TaPrimitives.Text(shortcut.DisplayText, Brand.TaTypography.Caption2, Brand.TaBrushes.Paper, FontWeights.Medium);
         Grid.SetColumn(badge, 2);
-        row.Children.Add(badge);
+        if (!shortcut.IsUnassigned)
+        {
+            row.Children.Add(badge);
+        }
+
         cta.Margin = new Thickness(16, 0, 0, 0);
         Grid.SetColumn(cta, 3);
         row.Children.Add(cta);
@@ -413,7 +417,8 @@ public sealed class WelcomeWindow : Window
         top.Children.Add(icon);
         Grid.SetColumn(TaPrimitives.Spacer(), 1);
         top.Children.Add(TaPrimitives.Spacer());
-        if (action.Shortcut is { } shortcutAction)
+        // snapkit：未设置的动作不画快捷键角标。
+        if (action.Shortcut is { } shortcutAction && !_services.HotKeys.ShortcutFor(shortcutAction).IsUnassigned)
         {
             var badge = TaPrimitives.Capsule(Brand.TaBrushes.Paper82, Brand.TaBrushes.Ink10);
             badge.Child = TaPrimitives.Text(

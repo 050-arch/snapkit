@@ -198,7 +198,8 @@ public sealed class LiveRegisterHotKeyTests
         Assert.True(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "真机热键用例需要 Windows。");
 
         // 规格锁：intelligentCapture = ⌘⌥⇧1 → Ctrl+Alt+Shift+VK_1(0x31) + MOD_NOREPEAT。
-        var intelligent = GlobalHotKeyAction.IntelligentCapture.DefaultShortcut();
+        // snapkit：新默认未设置；这里锁上游键位的真机注册。
+        var intelligent = GlobalHotKeyAction.IntelligentCapture.LegacyDefaultShortcut();
         Assert.Equal(0x31, intelligent.VirtualKey);
         Assert.Equal(
             HotKeyModifiers.Control | HotKeyModifiers.Alt | HotKeyModifiers.Shift,

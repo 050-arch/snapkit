@@ -365,7 +365,8 @@ public static class Fakes
                         continue;
                     }
 
-                    if (ShortcutFor(other) == shortcut)
+                    // 「未设置」可以有多个，不算重复。
+                    if (!shortcut.IsUnassigned && ShortcutFor(other) == shortcut)
                     {
                         throw new InvalidOperationException(
                             $"这个组合已用于“{Dom.GlobalHotKeyActions.DisplayName(other)}”，请换一个快捷键。");

@@ -59,6 +59,8 @@ public sealed class PlatformHotKeyService : IHotKeyService, IDisposable
 
         // assumeCarbonKeyCodes: false —— 迁移 Mac 侧配置时才需要按 Carbon 解释。
         var preferences = new HotKeyPreferences(store, assumeCarbonKeyCodes: false);
+        // snapkit：旧版存下的上游默认键（Ctrl+Alt+Shift+1..6）改用新默认 Alt+A。
+        preferences.ForgetLegacyDefaults();
         _manager = new HotKeyManager(preferences, new Ta.HotKeys.Win32HotKeyRegistrar(_host.WindowHandle));
 
         // WM_HOTKEY → manager.invoke(id) → 应用层的截图模式回调。

@@ -54,6 +54,17 @@ powershell -ExecutionPolicy Bypass -File windows\tools\publish.ps1
 - File version info: Product snapkit 0.1.0 on all three exes.
 - Tests: 1,349 passing.
 
+## Single hotkey: Alt+A (M6b)
+
+As with WeChat, there is one key to remember. Alt+A starts a region capture, and every function is on the toolbar after selecting.
+The other five actions are unassigned by default (VK 0, never registered) and can be bound in Settings → 快捷键. Backspace clears a binding.
+
+- Shell (`Ta.HotKeys`) and Settings now share the same defaults. Upstream disagreed: Settings showed Win+Alt+Shift+N while the shell registered Ctrl+Alt+Shift+N.
+- On startup, `HotKeyPreferences.ForgetLegacyDefaults` drops stored values that still equal the upstream Ctrl+Alt+Shift+1..6 defaults. Custom bindings are kept.
+- If Alt+A is taken (for example by WeChat's own Alt+A), the error tells the user to change one side.
+- The welcome window and tray menu hide the key badge for unassigned actions.
+- Live check: Alt+A opened the overlay 97 ms after the keypress, with 59 ms capture latency.
+
 ## Not done (out of V1 scope)
 
 - No installer, Start-menu entry or start-at-login option. To start at login, put a shortcut to snapkit.exe in `shell:startup`.

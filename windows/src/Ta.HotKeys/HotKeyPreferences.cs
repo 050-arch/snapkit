@@ -102,7 +102,8 @@ public sealed class HotKeyPreferences
         {
             foreach (var (otherAction, otherShortcut) in AllShortcuts())
             {
-                if (otherAction != action && otherShortcut.Identity == shortcut.Identity)
+                // 「未设置」可以有多个，不算重复。
+                if (otherAction != action && !shortcut.IsUnassigned && otherShortcut.Identity == shortcut.Identity)
                 {
                     throw new HotKeyDuplicateException(otherAction);
                 }
@@ -126,6 +127,35 @@ public sealed class HotKeyPreferences
         }
 
         OnDidChange();
+    }
+
+    /// <summary>
+    /// snapkit：删掉仍等于上游默认键（Ctrl+Alt+Shift+1..6）的存储值，让它们回落到新默认
+    /// （Alt+A + 其余未设置）。用户自己改过的键保留。返回删掉的条数。不发 <see cref="DidChange"/>。
+    /// </summary>
+    public int ForgetLegacyDefaults()
+    {
+        var removed = 0;
+        lock (_gate)
+        {
+            foreach (var action in GlobalHotKeyActions.All)
+            {
+                var raw = Store.Read(action.StorageKey());
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var stored = HotKeyShortcutJson.TryParse(raw, AssumeCarbonKeyCodes);
+                if (stored is { } shortcut && shortcut.Identity == action.LegacyDefaultShortcut().Identity)
+                {
+                    Store.Delete(action.StorageKey());
+                    removed++;
+                }
+            }
+        }
+
+        return removed;
     }
 
     /// <summary>

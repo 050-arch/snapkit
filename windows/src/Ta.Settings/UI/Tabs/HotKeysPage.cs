@@ -34,7 +34,7 @@ public sealed class HotKeysPage : TaTabPage
 
         var reset = TaButton.Create("恢复默认快捷键", TaButtonKind.Secondary, OnResetAll);
         var hint = TaPrimitives.Text(
-            "点击当前快捷键后，直接按下新的单键或组合键",
+            "点击当前快捷键后，直接按下新的组合键；Backspace 清除",
             Brand.TaTypography.Caption,
             Brand.TaBrushes.MutedInk);
 
@@ -48,7 +48,7 @@ public sealed class HotKeysPage : TaTabPage
             Brand.TaBrushes.ElevatedPaper84);
 
         return Page(
-            new TaSectionHeader("全局截图快捷键", "6 个动作都可以重绑定"),
+            new TaSectionHeader("全局截图快捷键", "只需记住 Alt+A：框选后在工具栏里选取字、翻译、钉图、长截图等；其余动作可按需绑定"),
             new TaCard(_rows, new System.Windows.Thickness(14), 12, Brand.TaBrushes.ElevatedPaper84),
             footer,
             TaPrimitives.Text(
@@ -111,7 +111,9 @@ public sealed class HotKeysPage : TaTabPage
         {
             Services.HotKeys.Save(shortcut, action);
             ShowStatus(
-                $"“{GlobalHotKeyActions.DisplayName(action)}”已改为 {shortcut.DisplayText}。",
+                shortcut.IsUnassigned
+                    ? $"已清除“{GlobalHotKeyActions.DisplayName(action)}”的快捷键。"
+                    : $"“{GlobalHotKeyActions.DisplayName(action)}”已改为 {shortcut.DisplayText}。",
                 isError: false);
         }
         catch (Exception error)

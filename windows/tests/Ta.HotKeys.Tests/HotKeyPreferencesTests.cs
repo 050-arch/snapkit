@@ -17,14 +17,14 @@ public sealed class HotKeyPreferencesTests
         return (new HotKeyPreferences(store, assumeCarbonKeyCodes), store);
     }
 
-    // Mac: testDefaultsAreUniqueAndKeepExpectedDisplayText()
+    // Mac: testDefaultsAreUniqueAndKeepExpectedDisplayText()（snapkit：锁上游六键，见 LegacyDefaultShortcut）
     [Fact]
     public void DefaultsAreUniqueAndKeepExpectedDisplayText()
     {
         var shortcuts = new Dictionary<GlobalHotKeyAction, HotKeyShortcut>();
         foreach (var action in GlobalHotKeyActions.All)
         {
-            shortcuts[action] = action.DefaultShortcut();
+            shortcuts[action] = action.LegacyDefaultShortcut();
         }
 
         var identities = new HashSet<string>(shortcuts.Values.Select(shortcut => shortcut.Identity));
@@ -39,8 +39,8 @@ public sealed class HotKeyPreferencesTests
     [Fact]
     public void DefaultsMatchMacOSSymbolicText()
     {
-        var intelligent = GlobalHotKeyAction.IntelligentCapture.DefaultShortcut();
-        var translation = GlobalHotKeyAction.TranslationCapture.DefaultShortcut();
+        var intelligent = GlobalHotKeyAction.IntelligentCapture.LegacyDefaultShortcut();
+        var translation = GlobalHotKeyAction.TranslationCapture.LegacyDefaultShortcut();
 
         // Mac 版断言的是 "⇧⌥⌘1" / "⇧⌥⌘6"（顺序 ⇧⌥⌘）。Windows 上 Ctrl 承担 ⌘ 位。
         Assert.Equal("⌃⇧⌥1", intelligent.MacParitySymbolicText);
@@ -74,7 +74,7 @@ public sealed class HotKeyPreferencesTests
     public void DefaultKeysUseWindowsVirtualKeysNotCarbon()
     {
         // ⌘⌥⇧2 → Ctrl+Alt+Shift+VK_2(0x32)，绝不能用 kVK_ANSI_2(19)。
-        var interactive = GlobalHotKeyAction.InteractiveCapture.DefaultShortcut();
+        var interactive = GlobalHotKeyAction.InteractiveCapture.LegacyDefaultShortcut();
         Assert.Equal(0x32, interactive.VirtualKey);
         Assert.NotEqual((ushort)19, interactive.VirtualKey);
         Assert.Equal("2", interactive.KeyLabel);
@@ -101,17 +101,29 @@ public sealed class HotKeyPreferencesTests
     public void DuplicateShortcutIsRejectedWithoutOverwriting()
     {
         var (preferences, _) = CreatePreferences();
-        var original = preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture);
 
-        // intelligentCapture 的默认键是 ⌘⌥⇧1；把它安到 interactiveCapture（默认 ⌘⌥⇧2）上 → 冲突。
+        // interactiveCapture 默认 Alt+A；把 Alt+A 安到 intelligentCapture 上 → 冲突，且不覆盖。
         var exception = Assert.Throws<HotKeyDuplicateException>(() =>
             preferences.Save(
-                GlobalHotKeyAction.IntelligentCapture.DefaultShortcut(),
-                GlobalHotKeyAction.InteractiveCapture));
+                GlobalHotKeyAction.InteractiveCapture.DefaultShortcut(),
+                GlobalHotKeyAction.IntelligentCapture));
 
-        Assert.Equal(GlobalHotKeyAction.IntelligentCapture, exception.ConflictingAction);
-        Assert.Contains("极速识别内容", exception.Message);
-        Assert.Equal(original, preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture));
+        Assert.Equal(GlobalHotKeyAction.InteractiveCapture, exception.ConflictingAction);
+        Assert.Contains("通用截图", exception.Message);
+        Assert.True(preferences.ShortcutFor(GlobalHotKeyAction.IntelligentCapture).IsUnassigned);
+    }
+
+    [Fact]
+    public void SeveralActionsCanBeUnassignedAtOnce()
+    {
+        var (preferences, _) = CreatePreferences();
+        preferences.Save(new HotKeyShortcut(0x70, HotKeyModifiers.Control, "F1"), GlobalHotKeyAction.PinCapture);
+
+        // 清除（未设置）不与其他未设置的动作冲突。
+        preferences.Save(HotKeyShortcut.Unassigned, GlobalHotKeyAction.PinCapture);
+
+        Assert.True(preferences.ShortcutFor(GlobalHotKeyAction.PinCapture).IsUnassigned);
+        Assert.True(preferences.ShortcutFor(GlobalHotKeyAction.ImageCapture).IsUnassigned);
     }
 
     // Mac: 上面那条的「两个动作用同一组合」变体 —— 自定义组合同样会被拒。

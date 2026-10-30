@@ -163,9 +163,10 @@ public sealed class GlobalHotKeyManager : IDisposable
     {
         foreach (var action in GlobalHotKeyActions.All)
         {
-            if (!shortcuts.TryGetValue(action, out var shortcut))
+            if (!shortcuts.TryGetValue(action, out var shortcut) || shortcut.IsUnassigned)
             {
-                // Mac 版 `guard let shortcut = shortcuts[action] else { continue }`。
+                // Mac 版 `guard let shortcut = shortcuts[action] else { continue }`；
+                // snapkit：未设置的动作不注册。
                 continue;
             }
 

@@ -30,6 +30,9 @@ internal sealed class PixelCanvas : IDisposable
     public int Width => _width;
     public int Height => _height;
 
+    /// <summary>最近一次 <see cref="CommitLayered"/> 合成出的预乘 BGRA（测试用）。</summary>
+    internal ReadOnlySpan<byte> ComposedPixels => _pixels;
+
     /// <summary>GDI 设备上下文（仅在窗口线程使用）。</summary>
     public IntPtr Hdc => _memDc;
 
@@ -139,8 +142,10 @@ internal sealed class PixelCanvas : IDisposable
             for (var x = 0; x < _width; x++)
             {
                 var i = rowOffset + x * 4;
+                // coverage 是 0–1 的覆盖度。上游这里多除了一个 255，整块面板 alpha≈1，
+                // HUD 实际上完全透明（长截图 HUD 也因此看不见）——snapkit V2 修正。
                 var coverage = CornerCoverage(x, y, _width, _height, radius);
-                var alpha = (byte)Math.Round(panelAlpha * coverage / 255.0);
+                var alpha = (byte)Math.Round(panelAlpha * coverage);
 
                 // 预乘（AC_SRC_ALPHA 要求）。
                 pixels[i] = (byte)Math.Round(pixels[i] * alpha / 255.0);

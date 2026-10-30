@@ -27,6 +27,7 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
 {
     private const uint CF_UNICODETEXT = 13;
     private const uint CF_DIB = 8;
+    private const uint CF_HDROP = 15;
     private const uint CF_PNG = 17;   // "PNG" 注册格式，可用 RegisterClipboardFormat("PNG")
     private uint _pngFormat;
     private bool _disposed;
@@ -55,6 +56,54 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
 
                 WritePng(png);
                 break;
+
+            case ClipboardContentKind.File:
+                WriteFileDrop(payload.Text ?? throw new InvalidOperationException("文件剪贴板内容缺少路径。"));
+                break;
+        }
+    }
+
+    /// <summary>
+    /// CF_HDROP：DROPFILES 头（20 字节，fWide = 1）+ UTF-16 路径 + 双 NUL 结尾。
+    /// 资源管理器的「复制文件」就是这个格式，微信、文件夹都能直接粘贴。
+    /// </summary>
+    private static void WriteFileDrop(string path)
+    {
+        const int headerSize = 20;
+        var chars = (path + "\0\0").ToCharArray();
+        var size = headerSize + chars.Length * sizeof(char);
+
+        var handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (UIntPtr)size);
+        if (handle == IntPtr.Zero)
+        {
+            throw new OutOfMemoryException("分配剪贴板文件内存失败。");
+        }
+
+        try
+        {
+            var target = GlobalLock(handle);
+            if (target == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("GlobalLock 失败，无法写入剪贴板。");
+            }
+
+            try
+            {
+                Marshal.WriteInt32(target, 0, headerSize); // pFiles：路径列表的偏移
+                Marshal.WriteInt32(target, 16, 1);         // fWide：路径是 UTF-16
+                Marshal.Copy(chars, 0, target + headerSize, chars.Length);
+            }
+            finally
+            {
+                GlobalUnlock(handle);
+            }
+
+            CommitToClipboard(CF_HDROP, handle);
+        }
+        catch
+        {
+            GlobalFree(handle);
+            throw;
         }
     }
 
@@ -184,6 +233,7 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
     }
 
     private const uint GMEM_MOVEABLE = 0x0002;
+    private const uint GMEM_ZEROINIT = 0x0040;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool OpenClipboard(IntPtr hWndNewOwner);

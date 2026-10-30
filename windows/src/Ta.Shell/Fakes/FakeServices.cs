@@ -628,6 +628,47 @@ public sealed class FakeLongCaptureSession : ILongCaptureSession
     }
 }
 
+/// <summary>
+/// 内存录屏会话假实现（snapkit V2）。<see cref="HoldUntilFinished"/> 为 true 时
+/// RunAsync 一直“在录”，直到 <see cref="RequestFinish"/> 被调用。
+/// </summary>
+public sealed class FakeScreenRecordingSession : IScreenRecordingSession
+{
+    private TaskCompletionSource? _finish;
+
+    public ScreenRecordingOutcome NextOutcome { get; set; } =
+        ScreenRecordingOutcome.Completed(@"C:\Videos\snapkit\demo.mp4", TimeSpan.FromSeconds(75), 1280, 720);
+
+    public bool HoldUntilFinished { get; set; }
+
+    public List<CaptureSelection> Calls { get; } = new();
+
+    public int FinishRequests { get; private set; }
+
+    public bool IsRecording => _finish is not null;
+
+    public void RequestFinish()
+    {
+        FinishRequests++;
+        _finish?.TrySetResult();
+    }
+
+    public async Task<ScreenRecordingOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add(selection);
+        if (HoldUntilFinished)
+        {
+            _finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _finish.Task;
+            _finish = null;
+        }
+
+        return NextOutcome;
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 平台小件
 // ─────────────────────────────────────────────────────────────────────────────

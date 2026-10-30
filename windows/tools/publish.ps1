@@ -76,7 +76,8 @@ snapkit $version (portable, Windows 10 2004+ / Windows 11, x64)
 Start
   Double-click snapkit.exe. It lives in the tray; no installer, no .NET install needed.
   Press Alt+A to capture (like WeChat). Select a region, then pick an action on the toolbar:
-  annotate, translate, extract text, AI, long screenshot, save, pin, or Enter to copy.
+  annotate, translate, extract text, AI, long screenshot, record, save, pin, or Enter to copy.
+  Record (the red dot) records the selected region to MP4; press Alt+A again or click 完成 to stop.
   The other actions have no hotkey by default; bind them in Settings -> 快捷键 if you want.
   If Alt+A does nothing, another app (e.g. WeChat) holds it: change one of the two.
   Settings: tray icon -> 设置, or run snapkit.Settings.exe.
@@ -84,6 +85,7 @@ Start
 Data
   Settings, keys (DPAPI-encrypted) and logs: %LOCALAPPDATA%\snapkit
   Quick-save screenshots (Ctrl+S in the capture overlay): Pictures\snapkit
+  Screen recordings: Videos\snapkit (the file is also copied, so Ctrl+V pastes it into a chat)
 
 Command line / Agent
   ta.exe is the CLI for agents and scripts (for example: ta.exe status).

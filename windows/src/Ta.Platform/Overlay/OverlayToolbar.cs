@@ -19,6 +19,7 @@ public enum ToolbarIcon
     ExtractText,
     AiVision,
     LongCapture,
+    Record,
     Beautify,
     Save,
     Pin,
@@ -209,6 +210,7 @@ internal static class ToolbarPainter
     private static readonly Color IconColor = Color.FromArgb(255, 51, 51, 51);
     private static readonly Color CancelColor = Color.FromArgb(255, 230, 60, 50);
     private static readonly Color DoneColor = Color.FromArgb(255, 7, 193, 96);
+    private static readonly Color RecordColor = Color.FromArgb(255, 230, 60, 50);
 
     private static readonly Font GlyphFont = new("Microsoft YaHei", 10.5f, FontStyle.Regular, GraphicsUnit.Point);
     private static readonly Font GlyphBoldFont = new("Microsoft YaHei", 8.5f, FontStyle.Bold, GraphicsUnit.Point);
@@ -517,6 +519,16 @@ internal static class ToolbarPainter
                 g.DrawRectangle(pen, x + 5, y + 2, 10, 16);
                 g.DrawLine(pen, P(10, 6), P(10, 14));
                 g.DrawLines(pen, new[] { P(7, 11), P(10, 14), P(13, 11) });
+                break;
+
+            case ToolbarIcon.Record:
+                // 录屏：外圈 + 实心红点（禁用时整体变灰）
+                g.DrawEllipse(pen, x + 2.5f, y + 2.5f, 15, 15);
+                using (var dot = new SolidBrush(overrideColor ?? RecordColor))
+                {
+                    g.FillEllipse(dot, x + 6, y + 6, 8, 8);
+                }
+
                 break;
 
             case ToolbarIcon.Beautify:

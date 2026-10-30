@@ -418,6 +418,58 @@ public interface ILongCaptureSession
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 录屏会话（snapkit V2）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// <summary>录屏会话结果。</summary>
+public sealed record ScreenRecordingOutcome
+{
+    private ScreenRecordingOutcome(bool wasCancelled, string? failureMessage, string? path, TimeSpan duration, int width, int height)
+    {
+        WasCancelled = wasCancelled;
+        FailureMessage = failureMessage;
+        Path = path;
+        Duration = duration;
+        Width = width;
+        Height = height;
+    }
+
+    public static ScreenRecordingOutcome Cancelled() => new(true, null, null, TimeSpan.Zero, 0, 0);
+
+    public static ScreenRecordingOutcome Failed(string message) =>
+        new(false, message ?? "录屏失败", null, TimeSpan.Zero, 0, 0);
+
+    public static ScreenRecordingOutcome Completed(string path, TimeSpan duration, int width, int height) =>
+        new(false, null, path, duration, width, height);
+
+    public bool WasCancelled { get; }
+    public string? FailureMessage { get; }
+
+    /// <summary>保存好的 MP4 路径。</summary>
+    public string? Path { get; }
+
+    public TimeSpan Duration { get; }
+    public int Width { get; }
+    public int Height { get; }
+}
+
+/// <summary>
+/// 录屏会话：在选区上录到用户点「完成」/「取消」，或再按一次截图快捷键（<see cref="RequestFinish"/>）。
+/// </summary>
+public interface IScreenRecordingSession
+{
+    /// <summary>是否正在录。正在录时再按截图快捷键 = 结束录屏，而不是开始新截图。</summary>
+    bool IsRecording { get; }
+
+    /// <summary>结束并保存当前录屏。</summary>
+    void RequestFinish();
+
+    Task<ScreenRecordingOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // 应用层自己需要的两个额外接缝（非子系统）
 // ─────────────────────────────────────────────────────────────────────────────
 

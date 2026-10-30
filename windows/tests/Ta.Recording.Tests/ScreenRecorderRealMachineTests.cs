@@ -1,0 +1,76 @@
+using Ta.Core.Capture;
+using Windows.Media.Editing;
+using Windows.Storage;
+
+namespace Ta.Recording.Tests;
+
+/// <summary>
+/// 真机录屏：录主屏左上角一小块，中途暂停一段，核对视频时长只算录制的部分。
+/// 不弹任何窗口；录到的文件在测试结束后删除。
+/// </summary>
+public sealed class ScreenRecorderRealMachineTests : IDisposable
+{
+    private readonly string _path = Path.Combine(
+        Path.GetTempPath(), "snapkit-rec-tests-" + Guid.NewGuid().ToString("N"), "real.mp4");
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(Path.GetDirectoryName(_path)!, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [Fact]
+    public async Task 录一段带暂停的视频_时长不含暂停()
+    {
+        var selection = new CaptureSelection
+        {
+            GlobalRect = new RectD(0, 0, 320, 200),
+            ScreenFrame = PrimaryLogicalFrame(),
+        };
+
+        var recorder = await ScreenRecorder.StartAsync(selection, new RecordingOptions { OutputPath = _path });
+        Assert.Equal(0, recorder.Region.Width % 2);
+
+        await Task.Delay(1200);
+        recorder.Pause();
+        await Task.Delay(800);
+        recorder.Resume();
+        await Task.Delay(800);
+        var result = await recorder.StopAsync();
+
+        // 全量测试并行跑时机器很忙，帧数下限放宽；时长只算录制段（约 2 秒，不含 0.8 秒暂停）。
+        Assert.InRange(result.Duration.TotalSeconds, 1.8, 2.6);
+        Assert.True(result.Frames >= 20, $"30 fps 录 2 秒至少应有 20 帧，实际 {result.Frames}");
+
+        var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
+        Assert.InRange(clip.OriginalDuration.TotalSeconds, 1.7, 2.7);
+    }
+
+    [Fact]
+    public async Task 取消录制会删除文件()
+    {
+        var selection = new CaptureSelection
+        {
+            GlobalRect = new RectD(0, 0, 200, 200),
+            ScreenFrame = PrimaryLogicalFrame(),
+        };
+
+        var recorder = await ScreenRecorder.StartAsync(selection, new RecordingOptions { OutputPath = _path });
+        await Task.Delay(300);
+        await recorder.CancelAsync();
+
+        Assert.False(File.Exists(_path));
+    }
+
+    /// <summary>测试进程的逻辑坐标下的主屏（与 shell 传进来的 ScreenFrame 同一坐标系）。</summary>
+    private static RectD PrimaryLogicalFrame() =>
+        new(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+}

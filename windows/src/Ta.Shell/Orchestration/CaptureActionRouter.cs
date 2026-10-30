@@ -19,8 +19,16 @@ public readonly record struct ClipboardPayload
 
     public ClipboardPayload(byte[] imagePng) => (Kind, Text, ImagePng) = (ClipboardContentKind.Image, null, imagePng);
 
+    /// <summary>文件（snapkit V2 录屏）：像资源管理器里「复制」一样，可直接粘贴进聊天窗口或文件夹。</summary>
+    public static ClipboardPayload ForFile(string path) => new(ClipboardContentKind.File, path);
+
+    private ClipboardPayload(ClipboardContentKind kind, string path) => (Kind, Text, ImagePng) = (kind, path, null);
+
     public ClipboardContentKind Kind { get; }
+
+    /// <summary>文本内容；<see cref="ClipboardContentKind.File"/> 时是文件路径。</summary>
     public string? Text { get; }
+
     public byte[]? ImagePng { get; }
 }
 
@@ -29,6 +37,7 @@ public enum ClipboardContentKind
 {
     Image,
     Text,
+    File,
 }
 
 /// <summary>

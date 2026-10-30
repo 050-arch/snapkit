@@ -66,6 +66,8 @@
     <ProjectReference Include="..\Ta.Annotation\Ta.Annotation.csproj" />
     <ProjectReference Include="..\Ta.Pinning\Ta.Pinning.csproj" />
     <ProjectReference Include="..\Ta.LongSession\Ta.LongSession.csproj" />
+    <!-- snapkit V2：录屏（系统 H.264 编码，不打包 ffmpeg） -->
+    <ProjectReference Include="..\Ta.Recording\Ta.Recording.csproj" />
     <ProjectReference Include="..\Ta.AgentBridge\Ta.AgentBridge.csproj" />
     <!-- 设置存储 / Provider 档案 / DPAPI 密钥（与设置窗共用 %LOCALAPPDATA%\snapkit\settings.json） -->
     <ProjectReference Include="..\Ta.Settings\Ta.Settings.csproj" />

@@ -202,6 +202,61 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
     }
 }
 
+/// <summary>
+/// <see cref="IScreenRecordingSession"/> → <see cref="Ta.Recording.RecordingSession"/> 适配（snapkit V2）。
+/// 视频存到 视频\snapkit，文件名带时间戳；同一秒内重名时追加序号。
+/// </summary>
+public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
+{
+    private readonly Ta.Recording.RecordingSession _session = new();
+
+    /// <inheritdoc />
+    public bool IsRecording => _session.IsActive;
+
+    /// <inheritdoc />
+    public void RequestFinish() => _session.RequestFinish();
+
+    /// <inheritdoc />
+    public async Task<ScreenRecordingOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default)
+    {
+        var options = new Ta.Recording.RecordingOptions { OutputPath = UniquePath(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)) };
+        Program.Log($"[record] 开始录屏 {selection.GlobalRect} → {options.OutputPath}");
+
+        var outcome = await _session.RunAsync(selection, options, cancellationToken).ConfigureAwait(false);
+        Program.Log($"[record] 结束：取消={outcome.WasCancelled} 失败={outcome.FailureMessage ?? "-"} "
+                    + $"帧={outcome.Result?.Frames} 丢帧={outcome.Result?.DroppedFrames}");
+
+        return outcome switch
+        {
+            { WasCancelled: true } => ScreenRecordingOutcome.Cancelled(),
+            { FailureMessage: { } message } => ScreenRecordingOutcome.Failed(message),
+            { Result: { } result } => ScreenRecordingOutcome.Completed(result.Path, result.Duration, result.Width, result.Height),
+            _ => ScreenRecordingOutcome.Failed("录屏没有生成视频"),
+        };
+    }
+
+    private static string UniquePath(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return path;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var name = Path.GetFileNameWithoutExtension(path);
+        for (var i = 2; ; i++)
+        {
+            var candidate = Path.Combine(directory, $"{name} ({i}).mp4");
+            if (!File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+}
+
 
 
 /// <summary>

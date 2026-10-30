@@ -53,6 +53,7 @@ public sealed class CaptureCoordinator
     private readonly Func<ISelectionOverlay>? _overlayFactory;
     // 非空：构造函数里已用 `captureOnBackground ?? 默认实现` 保证一定赋值。
     private readonly Func<int, double, Task<RgbaBitmap>> _captureOnBackground;
+    private readonly IScreenRecordingSession? _recording;
 
     private CancellationTokenSource? _activeJob;
     private int _jobCounter;
@@ -68,8 +69,10 @@ public sealed class CaptureCoordinator
         IPointerCursor? cursor = null,
         IAppWindowVisibility? appWindows = null,
         Func<ISelectionOverlay>? overlayFactory = null,
-        Func<int, double, Task<RgbaBitmap>>? captureOnBackground = null)
+        Func<int, double, Task<RgbaBitmap>>? captureOnBackground = null,
+        IScreenRecordingSession? recording = null)
     {
+        _recording = recording;
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
         _router = router ?? throw new ArgumentNullException(nameof(router));
@@ -100,6 +103,14 @@ public sealed class CaptureCoordinator
         CaptureMode mode,
         CancellationToken cancellationToken = default)
     {
+        // snapkit V2：正在录屏时再按截图快捷键 = 结束录屏并保存（只记一个快捷键）。
+        // 必须在取消旧任务之前判断：录屏本身就是那个进行中的任务，取消它等于丢弃录像。
+        if (_recording is { IsRecording: true } recording)
+        {
+            recording.RequestFinish();
+            return CaptureOutcome.Completed("正在结束录屏");
+        }
+
         // 1. 取消上一个进行中的任务（:142）。
         //    Mac 版用 processingTask?.cancel()；这里用 CTS 保证新任务开始时旧任务一定停下。
         CancelActiveJob();
@@ -256,6 +267,19 @@ public sealed class CaptureCoordinator
                 }
 
                 return await RunLongSessionAsync(_longSession, selection, jobId, token);
+            }
+
+            // snapkit V2：工具栏的“录屏”——录制当前选区。同样不记为“上次动作”。
+            if (action == CaptureQuickAction.Record)
+            {
+                ResolveOverlay().Dismiss();
+                if (_recording is null)
+                {
+                    Show(ResultBarKind.Failure, "录屏不可用", "录屏模块尚未接入", autoHide: false);
+                    return CaptureOutcome.Failed("录屏不可用");
+                }
+
+                return await RunRecordingAsync(_recording, selection, token);
             }
 
             _settings?.Write(SettingKeys.LastPostCaptureQuickAction, action.RawValue());
@@ -554,6 +578,55 @@ public sealed class CaptureCoordinator
         Show(ResultBarKind.Success, "长截图已生成", detail, autoHide: true);
         return CaptureOutcome.Completed("长截图已生成");
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 录屏（snapkit V2）
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// 在选区上录屏，结束后把 MP4 作为文件复制到剪贴板（可直接粘贴进聊天窗口），并汇报。
+    /// 取消时文件已由会话删除。
+    /// </summary>
+    private async Task<CaptureOutcome> RunRecordingAsync(
+        IScreenRecordingSession session,
+        CaptureSelection selection,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await session.RunAsync(selection, cancellationToken);
+
+        if (outcome.WasCancelled)
+        {
+            Show(ResultBarKind.Warning, "已取消录屏", "录到的内容已删除", autoHide: true);
+            return CaptureOutcome.Cancelled();
+        }
+
+        if (outcome.FailureMessage is { } failure || outcome.Path is not { } path)
+        {
+            Show(ResultBarKind.Failure, "录屏失败", outcome.FailureMessage ?? "没有生成视频文件", autoHide: false);
+            return CaptureOutcome.Failed("录屏失败");
+        }
+
+        var copied = true;
+        try
+        {
+            _clipboard.Write(ClipboardPayload.ForFile(path));
+        }
+        catch (Exception error)
+        {
+            Program.Log($"录屏文件复制到剪贴板失败: {error.Message}");
+            copied = false;
+        }
+
+        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {Path.GetFileName(path)}"
+                     + (copied ? " · 已复制，可直接粘贴" : "");
+        Show(ResultBarKind.Success, "录屏已保存", detail, autoHide: true);
+        return CaptureOutcome.Completed("录屏已保存");
+    }
+
+    public static string FormatDuration(TimeSpan duration) =>
+        duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
+            : $"{duration.Minutes:00}:{duration.Seconds:00}";
 
     // ─────────────────────────────────────────────────────────────────────────
     // UI 冒烟夹具。对应 Mac 版 :36-118

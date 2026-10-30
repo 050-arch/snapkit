@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WinRT 版本 TFM：编码走 Windows.Media.Transcoding（系统自带 H.264，无需打包 ffmpeg）。 -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Ta.Recording</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WindowsDesktopRefPack>$(NetCoreTargetingPackRoot)\Microsoft.WindowsDesktop.App.Ref\$(BundledNETCoreAppPackageVersion)\ref\net8.0\</WindowsDesktopRefPack>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 与 Ta.LongSession 同款：它引用了桌面包的 WindowsBase，这里对齐版本，避免 MSB3277 冲突。 -->
+    <Reference Include="WindowsBase">
+      <HintPath>$(WindowsDesktopRefPack)WindowsBase.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ta.Recording.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ta.Core\Ta.Core.csproj" />
+    <!-- HUD 复用长截图的「独立 STA 线程窗口」基类与 GDI 画布。 -->
+    <ProjectReference Include="..\Ta.LongSession\Ta.LongSession.csproj" />
+  </ItemGroup>
+</Project>

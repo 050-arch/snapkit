@@ -86,6 +86,9 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             ExcludeSelfFromCapture = true,
             PresetSelection = request.PresetSelection,
 
+            // snapkit M1：在冻结帧上框选（对标微信），而不是盖在实时桌面上。
+            FrozenFrame = request.FrozenDisplayImage,
+
             // 操作栏动作表：标签顺序对应 Mac 版工具栏（CopyToolbarView）。
             // 动作索引 = CaptureQuickAction 枚举值，完成时原样回传由下方映射。
             ToolbarActions = request.ShowsActionToolbar

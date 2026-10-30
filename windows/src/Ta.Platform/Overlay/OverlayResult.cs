@@ -76,6 +76,12 @@ public sealed class OverlayOptions
     public RectD? PresetSelection { get; init; }
 
     /// <summary>
+    /// 冻结帧（显示器物理像素）。非 null 时覆盖层绘制冻结画面：选区外按 <see cref="DimAlpha"/>
+    /// 压暗、选区内原亮度（snapkit M1，对标微信）。null 时保持上游行为。
+    /// </summary>
+    public Ta.Core.Imaging.RgbaBitmap? FrozenFrame { get; init; }
+
+    /// <summary>
     /// 操作栏按钮（标签, 动作索引）。ShowsActionToolbar 为 true 且此表非空时：
     /// 拖选完成不立即结束，而是在选区下方浮出操作栏等待点选。
     /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举。

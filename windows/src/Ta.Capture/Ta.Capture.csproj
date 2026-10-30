@@ -24,8 +24,9 @@
       仅供 tests\Ta.Capture.Probe 的真机诊断程序访问 WinRT 互操作内部件
       （WgcGuids / ComInterop），用于核对两个无法从 winmd 读出的原生 COM GUID：
       IGraphicsCaptureItemInterop 与 IDirect3DDxgiInterfaceAccess。
-      Ta.Capture.Tests 不需要它 —— 那边的用例全部走 public 表面。
+      Ta.Capture.Tests 只用它测 GdiScreenGrabber 的纯像素转换（snapkit M1）。
     -->
     <InternalsVisibleTo Include="Ta.Capture.Probe" />
+    <InternalsVisibleTo Include="Ta.Capture.Tests" />
   </ItemGroup>
 </Project>

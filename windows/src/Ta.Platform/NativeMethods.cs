@@ -332,4 +332,55 @@ internal static class Native
 
     [DllImport(User32)]
     public static extern bool EndPaint(IntPtr hWnd, in PAINTSTRUCT lpPaint);
+
+    // ── 冻结帧背景（snapkit M1）──────────────────────────────────
+    public const uint SRCCOPY = 0x00CC_0020;
+    public const int HALFTONE = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [DllImport(User32)]
+    public static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport(User32)]
+    public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int width, int height);
+
+    [DllImport(Gdi32)]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateDIBSection(
+        IntPtr hdc, ref BITMAPINFOHEADER header, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
+    [DllImport(Gdi32)]
+    public static extern bool BitBlt(
+        IntPtr dest, int x, int y, int width, int height, IntPtr src, int srcX, int srcY, uint rop);
+
+    [DllImport(Gdi32)]
+    public static extern bool StretchBlt(
+        IntPtr dest, int x, int y, int width, int height,
+        IntPtr src, int srcX, int srcY, int srcWidth, int srcHeight, uint rop);
+
+    [DllImport(Gdi32)]
+    public static extern int SetStretchBltMode(IntPtr hdc, int mode);
 }

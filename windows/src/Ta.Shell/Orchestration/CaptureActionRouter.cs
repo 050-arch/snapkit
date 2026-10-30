@@ -113,10 +113,16 @@ public sealed class CaptureActionRouter
     /// 截图开始前调用：收起结果窗 —— 置顶的结果窗会遮挡用户要截的内容，
     /// 导致截到的是窗口自己的空白（OCR 识别不出 + 截图内容错）。
     /// </summary>
-    public void PrepareForCapture()
+    /// <returns>是否真的收起了一个可见的结果窗。</returns>
+    public bool PrepareForCapture()
     {
+        if (_resultText?.Hide() != true)
+        {
+            return false;
+        }
+
         Ta.Shell.Program.Log("[resulttext] 截图前收起结果窗");
-        _resultText?.Hide();
+        return true;
     }
 
     /// <summary>一次动作执行的上下文。</summary>

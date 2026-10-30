@@ -30,6 +30,9 @@ internal sealed class OverlayState
 
     public bool IsFinished { get; set; }
 
+    /// <summary>冻结帧背景（snapkit M1）。null = 上游行为：实时桌面 + 整窗半透明遮罩。</summary>
+    public FrozenBackdrop? Backdrop { get; set; }
+
     // ── 操作栏（拖选完成后浮出的动作按钮排）──
 
     /// <summary>工具栏模式：拖选已完成，正在等待用户点选动作。</summary>

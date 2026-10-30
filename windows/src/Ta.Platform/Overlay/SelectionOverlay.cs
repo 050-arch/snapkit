@@ -76,6 +76,23 @@ public sealed class SelectionOverlay : IDisposable
         return _completion.Task;
     }
 
+    /// <summary>
+    /// 预热（snapkit M1）：注册窗口类，并用一帧真实画面走一遍冻结帧背景的构建与合成，
+    /// 让首次截图不再承担 JIT 与 GDI 初始化的代价。不创建任何可见窗口，可在任意线程调用。
+    /// </summary>
+    public static void Prewarm(Ta.Core.Imaging.RgbaBitmap? frame, byte dimAlpha = 107)
+    {
+        EnsureClassRegistered();
+
+        if (frame is null)
+        {
+            return;
+        }
+
+        using var backdrop = new FrozenBackdrop(frame, frame.Width, frame.Height, dimAlpha);
+        backdrop.BeginFrame(new Native.RECT(0, 0, Math.Min(64, frame.Width), Math.Min(64, frame.Height)));
+    }
+
     /// <summary>同步等待结果。仅在非 UI 线程调用。</summary>
     public OverlayOutcome Show(CancellationToken cancellationToken = default) =>
         ShowAsync(cancellationToken).GetAwaiter().GetResult();
@@ -152,11 +169,28 @@ public sealed class SelectionOverlay : IDisposable
             Native.SetWindowDisplayAffinity(_hwnd, Native.WDA_EXCLUDEFROMCAPTURE);
         }
 
+        // snapkit M1：有冻结帧时由 Paint 自绘整屏（选区外压暗、选区内原亮度），窗口本身不透明。
+        if (_options.FrozenFrame is { } frame)
+        {
+            try
+            {
+                state.Backdrop = new FrozenBackdrop(frame, rect.Width, rect.Height, _options.DimAlpha);
+            }
+            catch (Exception error)
+            {
+                // 建背景失败不影响截图：退回上游的半透明遮罩。
+                OverlayTrace.Write($"冻结帧背景构建失败，退回半透明遮罩：{error.Message}");
+            }
+        }
+
+        var windowAlpha = state.Backdrop is null ? _options.DimAlpha : (byte)255;
+
         // ⚠️ 必须 WS_EX_LAYERED（上面 CreateWindowEx 已带），否则这里静默失败 ——
         // 窗口完全不透明：先显示未初始化表面（蓝块垃圾），填黑后就是全黑屏。
-        if (!Native.SetLayeredWindowAttributes(_hwnd, 0, _options.DimAlpha, Native.LWA_ALPHA))
+        if (!Native.SetLayeredWindowAttributes(_hwnd, 0, windowAlpha, Native.LWA_ALPHA))
         {
             var err = Marshal.GetLastWin32Error();
+            state.Backdrop?.Dispose();
             Native.DestroyWindow(_hwnd);
             _completion.TrySetException(new InvalidOperationException(
                 $"SetLayeredWindowAttributes 失败，Win32 错误 {err}（缺 WS_EX_LAYERED？）"));
@@ -234,7 +268,12 @@ public sealed class SelectionOverlay : IDisposable
 
         if (_hwnd != IntPtr.Zero)
         {
-            States.TryRemove(_hwnd, out _);
+            if (States.TryRemove(_hwnd, out var state))
+            {
+                state.Backdrop?.Dispose();
+                state.Backdrop = null;
+            }
+
             Native.DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
         }
@@ -371,6 +410,12 @@ public sealed class SelectionOverlay : IDisposable
                 return IntPtr.Zero;
 
             case Native.WM_ERASEBKGND:
+                // 冻结帧模式下 Paint 每次都整屏自绘，擦背景只会多一次黑闪。
+                if (state.Backdrop is not null)
+                {
+                    return (IntPtr)1;
+                }
+
                 // 遮罩 = 黑色窗口 + LWA_ALPHA(107)（Mac: black 0.42 dim）。
                 // 类画刷为 NULL 且 Paint 只画交互元素 —— 背景不自绘的话，
                 // 客户区就是未初始化的 DWM 表面（整屏蓝块 + 竖条纹垃圾）。
@@ -411,12 +456,23 @@ public sealed class SelectionOverlay : IDisposable
 
     private void Paint(IntPtr hwnd, OverlayState state)
     {
-        var hdc = Native.BeginPaint(hwnd, out var ps);
+        var windowDc = Native.BeginPaint(hwnd, out var ps);
         try
         {
             var full = ps.rcPaint;
+            var hdc = windowDc;
 
-            // 遮罩已由 LWA_ALPHA 提供，这里只画交互元素。
+            // snapkit M1：冻结帧模式 —— 先在后备缓冲上合成背景，再画交互元素，最后一次性拷到窗口。
+            if (state.Backdrop is { } backdrop)
+            {
+                full = new Native.RECT(0, 0, state.ScreenWidth, state.ScreenHeight);
+                Native.RECT? highlight = state.ToolbarVisible || state.IsDragging
+                    ? ToClient(state, state.NormalizedSelection())
+                    : null;
+                hdc = backdrop.BeginFrame(highlight);
+            }
+
+            // 非冻结帧模式下遮罩由 LWA_ALPHA 提供，这里只画交互元素。
             if (state.ToolbarVisible)
             {
                 // 操作栏模式：保留选区框 + 画动作按钮排（不再画十字准线）。
@@ -431,12 +487,19 @@ public sealed class SelectionOverlay : IDisposable
                     DrawSelection(hdc, state.NormalizedSelection());
                 }
             }
+
+            state.Backdrop?.Present(windowDc);
         }
         finally
         {
             Native.EndPaint(hwnd, in ps);
         }
     }
+
+    /// <summary><see cref="OverlayState.NormalizedSelection"/> 是屏幕坐标，绘制要用客户区坐标。</summary>
+    private static Native.RECT ToClient(OverlayState state, Native.RECT screen) =>
+        new(screen.left - state.ScreenOriginX, screen.top - state.ScreenOriginY,
+            screen.right - state.ScreenOriginX, screen.bottom - state.ScreenOriginY);
 
     private static void DrawCrosshair(IntPtr hdc, OverlayState state, in Native.RECT full)
     {

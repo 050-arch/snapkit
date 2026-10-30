@@ -108,12 +108,15 @@ public sealed class CaptureCoordinator
         // 不收起的话置顶窗会遮挡冻结帧：用户框选区域被窗口盖住 → 截到窗口自己的
         // 空白纸底 → OCR「选区内明明有汉字却识别不出」（dump 图实锤）。
         PrepareOverlayCapture();
+        CaptureLatency.Mark("prepare");
 
         // 2. 权限门槛（:144 / :951-972）。失败则显示失败结果条并中止。
         if (!EnsurePermission())
         {
             return CaptureOutcome.Failed("需要屏幕录制权限");
         }
+
+        CaptureLatency.Mark("permission");
 
         // 3. .long 分流到长截图会话（:148-151），不经动作分派。
         if (mode == CaptureMode.Long)
@@ -131,6 +134,7 @@ public sealed class CaptureCoordinator
         {
             var settings = _settings is null ? new CaptureSettings() : CaptureSettings.Load(_settings);
             var plan = ModeActionMapper.PlanFor(mode, settings);
+            CaptureLatency.Mark("settings");
 
             // 4. prepareStartContext()：鼠标所在屏 + 显示 ID + 源应用进程 + 吸附目标（:157）。
             //    `is not { }` 一次完成 null 检查与不可空窄化。
@@ -145,6 +149,8 @@ public sealed class CaptureCoordinator
             // 由 router 在提交时读取「当前」序号并与它比对 —— 这就是竞态保护的凭据。
             var ticket = CaptureTicket();
 
+            CaptureLatency.Mark("context");
+
             // 5. 立即设十字光标 —— 覆盖层出现之前（:165）。
             _cursor?.ShowCrosshair();
 
@@ -155,7 +161,7 @@ public sealed class CaptureCoordinator
             {
                 frozenDisplay = await _captureOnBackground(
                     frozenDisplayInfo.Id, frozenDisplayInfo.PixelScale);
-                CaptureLatency.MarkFrozen();
+                CaptureLatency.Mark("freeze");
             }
             catch (Exception error)
             {
@@ -682,11 +688,16 @@ public sealed class CaptureCoordinator
     /// 结果窗是置顶窗（用户要求切屏不消失），不收起的话会**遮挡冻结帧**：
     /// 用户框选的区域被窗口盖住 → 截到的是窗口自己的空白 → OCR「选区内明明有汉字却识别不出」。
     /// 120ms 是 DWM 窗口消失的合成延迟余量（与 WGC 收尾同一量级）。
+    ///
+    /// snapkit M1：只有确实收起了可见结果窗才等待。上游每次截图都无条件睡 120ms，
+    /// 是唤起延迟里最大的一块。
     /// </summary>
     private void PrepareOverlayCapture()
     {
-        _router.PrepareForCapture();
-        Thread.Sleep(120);
+        if (_router.PrepareForCapture())
+        {
+            Thread.Sleep(120);
+        }
     }
 
     private void CancelActiveJob()

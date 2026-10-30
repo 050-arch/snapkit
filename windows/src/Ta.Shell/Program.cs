@@ -379,6 +379,9 @@ internal static class Program
         // 不阻塞消息泵（StartCapture 是 fire-and-forget）。
         app.StartAsync().GetAwaiter().GetResult();
 
+        // snapkit M1：后台预热截图链路，让首次截图也走热路径。
+        _ = Task.Run(() => CaptureWarmup.Run(capture));
+
         // ── 消息循环 ─────────────────────────────────────────────────────────
         Log("进入消息循环。按 Ctrl+C 或右键托盘 → 退出。");
 

@@ -23,6 +23,12 @@ public sealed class GraphicsCaptureScreenCapture : IScreenCapture, IDisposable
     private readonly GraphicsCaptureGrabber _grabber = new();
     private bool _disposed;
 
+    /// <summary>
+    /// 整屏冻结是否先走 GDI 快速路径（snapkit M1）。默认开；关掉即回到上游 Ta 的纯 WGC 行为，
+    /// 便于对比与排障。窗口捕获不受影响，仍走 WGC（需要排除遮挡、只取单窗口）。
+    /// </summary>
+    public bool UseGdiFastPath { get; init; } = true;
+
     // ── 枚举 ────────────────────────────────────────────────────────
 
     public IReadOnlyList<DisplayInfo> Displays =>
@@ -65,10 +71,22 @@ public sealed class GraphicsCaptureScreenCapture : IScreenCapture, IDisposable
 
         var width = PixelSize(display.Frame.Width, pixelScale);
         var height = PixelSize(display.Frame.Height, pixelScale);
+        var monitor = MonitorHandle(display);
+
+        // snapkit M1：GDI 快速路径优先，不符合条件（尺寸不一致、调用失败）时退回 WGC。
+        if (UseGdiFastPath)
+        {
+            if (GdiScreenGrabber.TryGrabMonitor(monitor, width, height) is { } fast)
+            {
+                return fast;
+            }
+
+            GraphicsCaptureGrabber.Diag($"GDI 快速路径不可用，退回 WGC（期望 {width}×{height}）");
+        }
 
         try
         {
-            return _grabber.Grab(new CaptureTarget(MonitorHandle(display), IsWindow: false), width, height);
+            return _grabber.Grab(new CaptureTarget(monitor, IsWindow: false), width, height);
         }
         catch (Exception ex)
         {
@@ -182,7 +200,13 @@ public sealed class GraphicsCaptureScreenCapture : IScreenCapture, IDisposable
     /// §14 风险 #29）。但 WGC 本身有运行前提（Win10 1903+、D3D11 可用），
     /// 所以用 <c>GraphicsCaptureSession.IsSupported</c> 表达「本环境能不能捕获」。
     /// </summary>
-    public bool HasPermission => GraphicsCaptureGrabber.IsSupported();
+    ///
+    /// snapkit M1：结果为 true 后缓存。WinRT 的 IsSupported 首次调用要 40–100 ms（实测），
+    /// 而且上游每次截图都调一次；“系统支持 WGC”在进程生命周期内不会变。
+    /// false 不缓存，留给下一次重试（可能是瞬时环境问题）。
+    public bool HasPermission => _wgcSupported || (_wgcSupported = GraphicsCaptureGrabber.IsSupported());
+
+    private bool _wgcSupported;
 
     /// <summary>
     /// 请求权限。Windows 无等价物（无法程序化授予），按接口约定返回当前状态。

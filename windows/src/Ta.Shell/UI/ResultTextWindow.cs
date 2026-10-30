@@ -166,10 +166,15 @@ public sealed class ResultTextWindow : IDisposable
     /// ⚠️ 实测事故：加 TOPMOST 后用户框选区域被等待窗盖住，OCR 截到的是窗口自己的
     /// 空白纸底 →「选区内明明有汉字却识别不出」（dump 图实锤）。
     /// </summary>
-    public void Hide()
+    /// <returns>调用前窗口是否可见 —— 不可见时调用方无需等待 DWM 合成（snapkit M1）。</returns>
+    public bool Hide()
     {
+        var hwnd = _hwnd;
+        var wasVisible = hwnd != IntPtr.Zero && Native.IsWindowVisible(hwnd);
+
         _pendingHide = true;
         Native.PostThreadMessageW(_pumpThreadId, WM_APP_SHOW, IntPtr.Zero, IntPtr.Zero);
+        return wasVisible;
     }
 
     /// <summary>关闭窗口并结束泵线程（若已启动）。供进程退出清理。</summary>
@@ -782,6 +787,9 @@ public sealed class ResultTextWindow : IDisposable
 
         [DllImport("user32.dll")]
         public static extern bool ShowWindow(IntPtr hwnd, int cmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hwnd);
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hwnd);

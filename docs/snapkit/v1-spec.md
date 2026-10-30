@@ -106,5 +106,5 @@
 
 ## 7. 待定
 
-- 微信截图唤起延迟的实测基准值。Ta 的基线见 [m0-baseline.md](m0-baseline.md)。
+- 微信截图唤起延迟的实测基准值。Ta 的基线见 [m0-baseline.md](m0-baseline.md)，M1 结果见 [m1-speed.md](m1-speed.md)。
 - 表情/贴纸工具的素材范围（微信内置表情无法直接复用，需自备或用系统 Emoji）。

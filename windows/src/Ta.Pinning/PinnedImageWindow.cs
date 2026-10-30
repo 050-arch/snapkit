@@ -32,6 +32,13 @@ public sealed class PinnedImageOptions
     /// 参数是钉图当前（裁剪后）图像的拷贝。在钉图宿主线程上调用。
     /// </summary>
     public Action<Ta.Core.Imaging.RgbaBitmap>? SaveImage { get; init; }
+
+    /// <summary>
+    /// 右键菜单“标注…”（snapkit M4b）的实现，由应用层注入（模态标注编辑器）。
+    /// 参数是钉图当前（裁剪后）图像的拷贝；返回标注后的图像，null 表示取消。
+    /// 在一条独立的 STA 线程上调用，不阻塞钉图宿主线程。
+    /// </summary>
+    public Func<Ta.Core.Imaging.RgbaBitmap, Ta.Core.Imaging.RgbaBitmap?>? AnnotateImage { get; init; }
 }
 
 /// <summary>
@@ -557,6 +564,10 @@ internal sealed class PinnedImageWindow : IDisposable
 
             case PinCommand.SaveImage:
                 _host.SaveImage(this);
+                return;
+
+            case PinCommand.Annotate:
+                _host.AnnotateImage(this);
                 return;
 
             case PinCommand.BeginCrop:

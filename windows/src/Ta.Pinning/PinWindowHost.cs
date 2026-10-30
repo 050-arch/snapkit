@@ -458,6 +458,51 @@ internal sealed class PinWindowHost : IDisposable
         }
     }
 
+    /// <summary>标注完成、需要用新图原位替换钉图（snapkit M4b）。在编辑器线程上触发。</summary>
+    internal event Action<PinnedImageWindow, RgbaBitmap, RgbaBitmap>? AnnotationCompleted;
+
+    /// <summary>
+    /// 在钉图上标注（snapkit M4b）。编辑器是模态窗口，放在独立 STA 线程上跑，
+    /// 钉图宿主线程照常处理其他钉图。完成后由控制器原位替换（见 <see cref="AnnotationCompleted"/>）。
+    /// </summary>
+    internal void AnnotateImage(PinnedImageWindow window)
+    {
+        if (_options.AnnotateImage is not { } annotate)
+        {
+            return;
+        }
+
+        var rect = window.State.EffectiveImageRect;
+        var copy = window.Source.Crop(rect.Left, rect.Top, rect.Width, rect.Height);
+
+        var thread = new Thread(() =>
+        {
+            RgbaBitmap? result = null;
+            try
+            {
+                result = annotate(copy);
+            }
+            catch (Exception)
+            {
+                // 编辑器异常不影响钉图本身。
+            }
+
+            if (result is not null)
+            {
+                AnnotationCompleted?.Invoke(window, copy, result);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "snapkit pin annotation",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    /// <summary>在宿主线程上关闭指定钉图。</summary>
+    internal Task CloseWindowAsync(PinnedImageWindow window) => InvokeAsync(window.Close);
+
     /// <summary>
     /// 把钉图当前（裁剪后）的图像写进剪贴板。对应 Mac 的 onCopy（:166-172）。
     /// 必须在宿主线程调用 —— OpenClipboard 的属主窗口在这里。

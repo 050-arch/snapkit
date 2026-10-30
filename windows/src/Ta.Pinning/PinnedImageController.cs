@@ -100,6 +100,15 @@ public sealed class PinnedImageController : IDisposable
         }
     }
 
+    /// <summary>当前可见的钉图（诊断与自动回归用）。</summary>
+    internal IReadOnlyList<PinnedImage> VisiblePins()
+    {
+        lock (_gate)
+        {
+            return _records.Where(record => record.IsVisible).Select(record => new PinnedImage(record, this)).ToList();
+        }
+    }
+
     /// <summary>当前可见的钉图数量。对应 Mac 的 records.filter { panel.isVisible }（:193）。</summary>
     public int VisiblePinCount
     {
@@ -319,11 +328,39 @@ public sealed class PinnedImageController : IDisposable
             if (!_hostEventsHooked)
             {
                 host.WindowDestroyed += OnWindowDestroyed;
+                host.AnnotationCompleted += OnAnnotationCompleted;
                 _hostEventsHooked = true;
             }
 
             _host = host;
             return host;
+        }
+    }
+
+    /// <summary>
+    /// 标注完成（snapkit M4b）：在原位置钉上标注后的图，再关掉旧钉图
+    /// （旧图进入「恢复最近关闭」，可找回标注前的版本）。显示比例保持不变 ——
+    /// 用面积比求比例，旋转后宽高互换也成立；编辑器里裁剪过则按新尺寸同比缩放。
+    /// </summary>
+    private void OnAnnotationCompleted(PinnedImageWindow window, RgbaBitmap before, RgbaBitmap after)
+    {
+        if (_disposed || Host is not { } host)
+        {
+            return;
+        }
+
+        var size = window.State.ContentSize;
+        var scale = Math.Sqrt(size.Width * size.Height / ((double)before.Width * before.Height));
+        var newSize = new PinSizeD(after.Width * scale, after.Height * scale);
+
+        try
+        {
+            CreateWindow(after, newSize, window.State.Origin);
+            host.CloseWindowAsync(window).GetAwaiter().GetResult();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 退出过程中完成标注：放弃替换。
         }
     }
 

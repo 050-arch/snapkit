@@ -153,7 +153,7 @@ public class PinnedImageTransformTests
         // Mac: PinnedImageWindowController.swift:320-346 的 NSMenu 构造顺序
         var expected = new[]
         {
-            "复制图片", "保存图片…", "裁剪…", "重置裁剪", // “保存图片…”是 snapkit M4 新增
+            "复制图片", "保存图片…", "标注…", "裁剪…", "重置裁剪", // “保存图片…” snapkit M4、“标注…” M4b 新增
 
             "向左旋转", "向右旋转", "水平翻转", "垂直翻转",
             "灰度显示", "反色显示", "显示边框", "窗口阴影", "保持最前", "恢复显示",
@@ -171,9 +171,10 @@ public class PinnedImageTransformTests
         Assert.Equal("0", KeyOf(PinCommand.ResetAppearance));
         Assert.Equal("w", KeyOf(PinCommand.ClosePin));
         Assert.Equal("s", KeyOf(PinCommand.SaveImage));
+        Assert.Equal("e", KeyOf(PinCommand.Annotate));
 
         // 其余项没有键等价
-        Assert.Empty(PinMenuSpec.Items.Where(item => item.KeyEquivalent.Length > 0 && item.Title is not ("复制图片" or "保存图片…" or "向左旋转" or "向右旋转" or "恢复显示" or "关闭钉图")));
+        Assert.Empty(PinMenuSpec.Items.Where(item => item.KeyEquivalent.Length > 0 && item.Title is not ("复制图片" or "保存图片…" or "标注…" or "向左旋转" or "向右旋转" or "恢复显示" or "关闭钉图")));
 
         // 4 条分隔符（:324, :329, :339, :344）
         Assert.Equal(4, PinMenuSpec.SeparatorAfter.Count);

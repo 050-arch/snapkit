@@ -249,6 +249,28 @@ internal static class Program
         using var pins = new PinControllerAdapter(new Ta.Pinning.PinnedImageController(new Ta.Pinning.PinnedImageOptions
         {
             SaveImage = image => exporter.SaveAsync(image, "snapkit-pin").GetAwaiter().GetResult(),
+            // snapkit M4b：钉图右键“标注…”打开同一个标注编辑器；任一完成动作都用结果原位替换钉图，
+            // 复制 / 保存照常执行。Esc 取消则钉图不变。
+            AnnotateImage = image =>
+            {
+                RgbaBitmap? annotated = null;
+                editor.OpenAsync(image, new Ta.Core.Capture.CaptureSelection(), (action, result) =>
+                {
+                    annotated = result;
+                    switch (action)
+                    {
+                        case AnnotationEditAction.Copy:
+                            clipboard.Write(new ClipboardPayload(encoder.EncodePng(result)));
+                            break;
+                        case AnnotationEditAction.Save:
+                            exporter.SaveAsync(result, "snapkit-pin").GetAwaiter().GetResult();
+                            break;
+                    }
+
+                    return true;
+                }).GetAwaiter().GetResult();
+                return annotated;
+            },
         }));
         using var longSession = new LongCaptureSessionAdapter(() => capture);
 

@@ -115,7 +115,8 @@ public static class AppLaunchPolicy
     public const string PinClipboardArgument = "--pin-clipboard";
 
     /// <summary>单实例命令转发管道。第二实例把启动参数写进来后退出，由首实例执行。</summary>
-    public const string CommandPipeName = "Ta\\shell-commands";
+    // snapkit：与上游 Ta 区分，两者可同时运行。
+    public const string CommandPipeName = "snapkit\\shell-commands";
 
     /// <summary>欢迎页延迟。对应 AppModel.swift:83 的 .milliseconds(180)。</summary>
     public static readonly TimeSpan SmokeDelay = TimeSpan.FromMilliseconds(180);

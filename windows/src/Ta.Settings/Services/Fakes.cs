@@ -35,7 +35,7 @@ public static class Fakes
     /// </remarks>
     public sealed class DpapiSecretStore : ISecretStore
     {
-        private const string DirectoryName = "Ta";
+        private const string DirectoryName = "snapkit";
 
         private const string FileName = "secrets.json";
 

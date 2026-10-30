@@ -83,7 +83,7 @@ public sealed class ConfiguredOCRService
         {
             ApplicationSupportRoot = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "AI Screenshot"),
+                "snapkit"),
             ConfiguredCatalogUrl = settings.CatalogUrl,
         });
 

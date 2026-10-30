@@ -107,7 +107,10 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         try
         {
             // SelectionOverlay 自己跑消息循环，ShowAsync 不阻塞调用方线程。
-            outcome = await _overlay.ShowAsync(cancellationToken);
+            // ShowAsync 在覆盖层 ShowWindow 之后才返回 Task，此刻即「用户可见」。
+            var pending = _overlay.ShowAsync(cancellationToken);
+            Ta.Shell.Orchestration.CaptureLatency.MarkOverlayShown();
+            outcome = await pending;
         }
         catch (OperationCanceledException)
         {

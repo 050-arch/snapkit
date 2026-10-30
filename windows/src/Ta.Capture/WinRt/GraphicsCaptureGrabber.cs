@@ -161,7 +161,7 @@ internal sealed class GraphicsCaptureGrabber : IDisposable
         {
             var dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Ta", "logs");
+                "snapkit", "logs");
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "ta-capture-diag.log"),
                 $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");

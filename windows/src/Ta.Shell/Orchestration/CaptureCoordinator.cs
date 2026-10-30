@@ -155,6 +155,7 @@ public sealed class CaptureCoordinator
             {
                 frozenDisplay = await _captureOnBackground(
                     frozenDisplayInfo.Id, frozenDisplayInfo.PixelScale);
+                CaptureLatency.MarkFrozen();
             }
             catch (Exception error)
             {

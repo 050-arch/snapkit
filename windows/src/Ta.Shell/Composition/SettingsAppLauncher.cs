@@ -90,7 +90,7 @@ internal static class ProgramLog
         {
             var directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Ta", "logs");
+                "snapkit", "logs");
             Directory.CreateDirectory(directory);
             File.AppendAllText(
                 Path.Combine(directory, $"ta-shell-{DateTime.Now:yyyyMMdd}.log"),

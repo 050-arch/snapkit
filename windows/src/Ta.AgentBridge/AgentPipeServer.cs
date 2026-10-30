@@ -28,7 +28,7 @@ public sealed class AgentPipeServer
 {
     private const uint INFINITE = 0xFFFFFFFF;
 
-    public const string DefaultPipeName = @"\\.\pipe\Ta\agent-v1";
+    public const string DefaultPipeName = @"\\.\pipe\snapkit\agent-v1";
 
     private readonly TaAgentRequestRouter _router;
     private readonly string _pipeName;

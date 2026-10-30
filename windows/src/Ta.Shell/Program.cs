@@ -72,7 +72,7 @@ internal static class Program
         // ── 单实例：第二个实例把参数转发给首实例后退出 ─────────────────────
         // 设置窗/欢迎窗（独立进程）的「开始截图」等操作会以 --capture-* 拉起
         // Ta.Shell.exe；没有互斥的话每次都跑出一个新托盘。
-        using (var mutex = new Mutex(initiallyOwned: true, @"Local\Ta.Shell.SingleInstance", out var createdNew))
+        using (var mutex = new Mutex(initiallyOwned: true, @"Local\snapkit.Shell.SingleInstance", out var createdNew))
         {
             if (!createdNew)
             {
@@ -738,7 +738,7 @@ internal static class Program
         {
             var directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Ta", "logs");
+                "snapkit", "logs");
 
             Directory.CreateDirectory(directory);
             File.AppendAllText(

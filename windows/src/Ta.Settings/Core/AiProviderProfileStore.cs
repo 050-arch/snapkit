@@ -64,7 +64,7 @@ public sealed class JsonFileSettingsStore : ISettingsStore
         get
         {
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(root, "Ta", "settings.json");
+            return Path.Combine(root, "snapkit", "settings.json");
         }
     }
 

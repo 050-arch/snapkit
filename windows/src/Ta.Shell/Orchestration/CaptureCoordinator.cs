@@ -235,6 +235,20 @@ public sealed class CaptureCoordinator
                 selectionResult.SelectedAction,
                 plan.Action);
 
+            // snapkit M2b：工具栏的“长截图”——以当前选区为起点开始滚动长截图。
+            // 不记为“上次动作”：否则“记住上次”会让之后每次截图都直接进入长截图。
+            if (action == CaptureQuickAction.LongCapture)
+            {
+                ResolveOverlay().Dismiss();
+                if (_longSession is null)
+                {
+                    Show(ResultBarKind.Failure, "长截图不可用", "长截图会话尚未接入", autoHide: false);
+                    return CaptureOutcome.Failed("长截图不可用");
+                }
+
+                return await RunLongSessionAsync(_longSession, selection, jobId, token);
+            }
+
             _settings?.Write(SettingKeys.LastPostCaptureQuickAction, action.RawValue());
 
             // edit 动作下覆盖层必须存活到编辑器关闭之后（§5.6）。
@@ -427,29 +441,7 @@ public sealed class CaptureCoordinator
                 BackingScaleFactor = display?.PixelScale ?? 1,
             };
 
-            Show(ResultBarKind.Processing, "长截图已开始",
-                "以选区顶部为起点，拓会自动锁定滚动区域并持续采集到底部", autoHide: true);
-
-            var ticket = CaptureTicket();
-            var sessionOutcome = await _longSession.RunAsync(selection, linked.Token);
-
-            switch (sessionOutcome)
-            {
-                case var cancelled when cancelled.WasCancelled:
-                    Show(ResultBarKind.Warning, "已取消长截图", "采集帧已从内存清除", autoHide: true);
-                    return CaptureOutcome.Cancelled();
-
-                case var failed when failed.FailureMessage is not null:
-                    Show(ResultBarKind.Failure, "长截图失败", failed.FailureMessage, autoHide: false);
-                    return CaptureOutcome.Failed("长截图失败");
-            }
-
-            if (sessionOutcome.Images.Count == 0)
-            {
-                return CaptureOutcome.Failed("长截图没有生成图片");
-            }
-
-            return await FinishLongCaptureAsync(sessionOutcome, ticket, LatestJobId == jobId, jobId, linked.Token);
+            return await RunLongSessionAsync(_longSession, selection, jobId, linked.Token);
         }
         catch (OperationCanceledException)
         {
@@ -466,6 +458,41 @@ public sealed class CaptureCoordinator
         {
             ReleaseActiveJob(linked);
         }
+    }
+
+    /// <summary>
+    /// 在已确定的选区上跑长截图会话并收尾。长截图模式（快捷键）与通用截图工具栏的
+    /// “长截图”按钮（snapkit M2b）共用这一段。调用方负责任务登记与异常处理。
+    /// </summary>
+    private async Task<CaptureOutcome> RunLongSessionAsync(
+        ILongCaptureSession session,
+        CaptureSelection selection,
+        int jobId,
+        CancellationToken cancellationToken)
+    {
+        Show(ResultBarKind.Processing, "长截图已开始",
+            "以选区顶部为起点，拓会自动锁定滚动区域并持续采集到底部", autoHide: true);
+
+        var ticket = CaptureTicket();
+        var sessionOutcome = await session.RunAsync(selection, cancellationToken);
+
+        switch (sessionOutcome)
+        {
+            case var cancelled when cancelled.WasCancelled:
+                Show(ResultBarKind.Warning, "已取消长截图", "采集帧已从内存清除", autoHide: true);
+                return CaptureOutcome.Cancelled();
+
+            case var failed when failed.FailureMessage is not null:
+                Show(ResultBarKind.Failure, "长截图失败", failed.FailureMessage, autoHide: false);
+                return CaptureOutcome.Failed("长截图失败");
+        }
+
+        if (sessionOutcome.Images.Count == 0)
+        {
+            return CaptureOutcome.Failed("长截图没有生成图片");
+        }
+
+        return await FinishLongCaptureAsync(sessionOutcome, ticket, LatestJobId == jobId, jobId, cancellationToken);
     }
 
     /// <summary>

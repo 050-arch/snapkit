@@ -36,6 +36,30 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
     private bool _disposed;
 
     /// <summary>
+    /// 操作栏（snapkit M2b，对标微信）：标注 | 智能 | 文件 | 取消 / 完成。
+    /// 动作索引 = <see cref="CaptureQuickAction"/> 枚举值，完成时原样回传由 BeginAsync 映射。
+    ///
+    /// 标注暂为一个按钮，打开现有的标注编辑器；M3 拆成矩形、椭圆、箭头、画笔、马赛克、文字、
+    /// 表情并直接在选区上画，届时再加撤销按钮。
+    /// </summary>
+    private static readonly ToolbarItem[] ToolbarItems =
+    {
+        new(ToolbarIcon.Annotate, "标注", (int)CaptureQuickAction.Edit),
+
+        new(ToolbarIcon.Translate, "翻译", (int)CaptureQuickAction.TranslateText, StartsGroup: true),
+        new(ToolbarIcon.ExtractText, "提取文字", (int)CaptureQuickAction.LocalOcr),
+        new(ToolbarIcon.AiVision, "AI 识图", (int)CaptureQuickAction.Multimodal),
+        new(ToolbarIcon.LongCapture, "长截图", (int)CaptureQuickAction.LongCapture),
+        new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
+
+        new(ToolbarIcon.Save, "保存", (int)CaptureQuickAction.Save, StartsGroup: true),
+        new(ToolbarIcon.Pin, "钉在屏幕上", (int)CaptureQuickAction.Pin),
+
+        new(ToolbarIcon.Cancel, "退出截图（Esc）", ToolbarItem.CancelAction, StartsGroup: true),
+        new(ToolbarIcon.Done, "完成（Enter / 双击）", (int)CaptureQuickAction.CopyImage),
+    };
+
+    /// <summary>
     /// 覆盖层工厂。<b>每次调用返回一个新实例</b> —— 见类注释。
     /// </summary>
     public static Func<ISelectionOverlay> Factory =>
@@ -92,21 +116,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             // snapkit M2：悬停吸附窗口、单击选中整窗。
             SnapTargets = Task.Run(EnumerateSnapTargets),
 
-            // 操作栏动作表：标签顺序对应 Mac 版工具栏（CopyToolbarView）。
-            // 动作索引 = CaptureQuickAction 枚举值，完成时原样回传由下方映射。
-            ToolbarActions = request.ShowsActionToolbar
-                ? new (string Label, int Action)[]
-                  {
-                      ("复制", (int)CaptureQuickAction.CopyImage),
-                      ("贴图", (int)CaptureQuickAction.Pin),
-                      ("取字", (int)CaptureQuickAction.LocalOcr),
-                      ("识图", (int)CaptureQuickAction.Multimodal),
-                      ("翻译", (int)CaptureQuickAction.TranslateText),
-                      ("编辑", (int)CaptureQuickAction.Edit),
-                      ("保存", (int)CaptureQuickAction.Save),
-                      ("美化", (int)CaptureQuickAction.Beautify),
-                  }
-                : null,
+            ToolbarItems = request.ShowsActionToolbar ? ToolbarItems : null,
         });
 
         OverlayOutcome outcome;

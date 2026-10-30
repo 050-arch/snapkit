@@ -33,16 +33,15 @@ internal sealed class OverlayState
     // ── 操作栏（选区确定后浮出的动作按钮排）──
 
     /// <summary>本次会话是否配置了操作栏（通用截图模式）。</summary>
-    public bool UsesToolbar => Options.ShowsActionToolbar && Options.ToolbarActions is { Count: > 0 };
+    public bool UsesToolbar => Options.ShowsActionToolbar && Options.ToolbarItems is { Count: > 0 };
 
     /// <summary>操作栏当前是否可见：选区已确定且不在调整中。</summary>
     public bool ToolbarVisible => UsesToolbar && Model.Phase == SelectionPhase.Selected;
 
-    /// <summary>工具栏整体边界（客户区坐标）。</summary>
-    public Native.RECT ToolbarBounds { get; set; }
-
-    /// <summary>工具栏按钮（客户区坐标 + 标签 + 动作索引）。</summary>
-    public List<(Native.RECT Rect, string Label, int Action)> ToolbarButtons { get; } = new();
+    /// <summary>当前选区下的操作栏布局；不可见时为 null。随选区变化重新计算。</summary>
+    public ToolbarLayout? Toolbar => ToolbarVisible && Model.Selection is { } selection
+        ? ToolbarLayout.Compute(Options.ToolbarItems!, selection, ScreenWidth, ScreenHeight)
+        : null;
 
     /// <summary>悬停按钮索引；-1 = 无。</summary>
     public int ToolbarHover { get; set; } = -1;

@@ -88,11 +88,11 @@ public sealed class OverlayOptions
     public Task<IReadOnlyList<PixelRect>>? SnapTargets { get; init; }
 
     /// <summary>
-    /// 操作栏按钮（标签, 动作索引）。ShowsActionToolbar 为 true 且此表非空时：
-    /// 拖选完成不立即结束，而是在选区下方浮出操作栏等待点选。
-    /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举。
+    /// 操作栏按钮。ShowsActionToolbar 为 true 且此表非空时：
+    /// 选区确定后不立即结束，而是在选区旁浮出操作栏等待点选。
+    /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举（snapkit M2b 起为图标按钮）。
     /// </summary>
-    public IReadOnlyList<(string Label, int Action)>? ToolbarActions { get; init; }
+    public IReadOnlyList<ToolbarItem>? ToolbarItems { get; init; }
 }
 
 /// <summary>

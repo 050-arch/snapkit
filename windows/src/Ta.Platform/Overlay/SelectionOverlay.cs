@@ -44,7 +44,6 @@ public sealed class SelectionOverlay : IDisposable
     private static bool _classRegistered;
 
     private static readonly Font LabelFont = new("Microsoft YaHei", 9f, FontStyle.Regular, GraphicsUnit.Point);
-    private static readonly Font ToolbarFont = new("Microsoft YaHei", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
 
     private readonly OverlayOptions _options;
     private readonly TaskCompletionSource<OverlayOutcome> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -404,13 +403,18 @@ public sealed class SelectionOverlay : IDisposable
                 var point = LParamToPoint(lParam);
                 state.Cursor = point;
 
-                if (state.ToolbarVisible)
-                {
-                    state.ToolbarHover = HitTestToolbar(state, point);
-                }
+                var hover = state.Toolbar?.HitTest(point.x, point.y) ?? -1;
+                var changed = hover != state.ToolbarHover || model.Phase != SelectionPhase.Selected;
+                state.ToolbarHover = hover;
 
                 model.MouseMove(point.x, point.y);
-                Invalidate(state);
+
+                // 已选中且只是在挪鼠标时画面不变，省掉整屏重绘。
+                if (changed)
+                {
+                    Invalidate(state);
+                }
+
                 return IntPtr.Zero;
             }
 
@@ -418,13 +422,17 @@ public sealed class SelectionOverlay : IDisposable
             {
                 var point = LParamToPoint(lParam);
 
-                if (state.ToolbarVisible && HitTestToolbar(state, point) is var hit and >= 0)
+                if (state.Toolbar?.HitTest(point.x, point.y) is >= 0 and var hit)
                 {
-                    var (_, label, action) = state.ToolbarButtons[hit];
-                    OverlayTrace.Write($"工具栏动作索引={action} 标签={label}");
-                    if (state.ScreenSelection() is { } selection)
+                    var item = state.Options.ToolbarItems![hit];
+                    OverlayTrace.Write($"工具栏动作索引={item.Action} 图标={item.Icon}");
+                    if (item.Action == ToolbarItem.CancelAction)
                     {
-                        Complete(OverlayOutcome.Selected(selection, OverlayTrigger.Drag, action));
+                        Complete(OverlayOutcome.Cancelled());
+                    }
+                    else if (state.ScreenSelection() is { } selection)
+                    {
+                        Complete(OverlayOutcome.Selected(selection, OverlayTrigger.Drag, item.Action));
                     }
 
                     return IntPtr.Zero;
@@ -569,7 +577,7 @@ public sealed class SelectionOverlay : IDisposable
     private static nint CursorFor(OverlayState state)
     {
         var cursor = state.Cursor;
-        if (state.ToolbarVisible && HitTestToolbar(state, cursor) >= 0)
+        if (state.Toolbar?.HitTest(cursor.x, cursor.y) >= 0)
         {
             return Native.IDC_ARROW;
         }
@@ -622,10 +630,9 @@ public sealed class SelectionOverlay : IDisposable
                     DrawSelection(graphics, hover, handles: false);
                 }
 
-                if (state.ToolbarVisible)
+                if (state.Toolbar is { } toolbar)
                 {
-                    LayoutToolbar(state);
-                    DrawToolbar(graphics, state);
+                    ToolbarPainter.Draw(graphics, toolbar, state.Options.ToolbarItems!, state.ToolbarHover, state.ScreenWidth);
                 }
             }
 
@@ -711,7 +718,7 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         var box = new RectangleF(x, y, width, height);
-        using var path = RoundedRectPath(box, 3);
+        using var path = ToolbarPainter.RoundedRect(box, 3);
         using var background = new SolidBrush(Color.FromArgb(200, 0, 0, 0));
         graphics.FillPath(background, path);
         graphics.DrawString(text, LabelFont, Brushes.White, x + 4, y + 1);
@@ -775,120 +782,6 @@ public sealed class SelectionOverlay : IDisposable
         graphics.DrawString($"#{r:X2}{g:X2}{b:X2}  ({cx + state.ScreenOriginX}, {cy + state.ScreenOriginY})",
             LabelFont, Brushes.White, x + 22, y + zoomSize + 4);
         graphics.DrawString("按 C 复制色值", LabelFont, Brushes.Gainsboro, x + 6, y + zoomSize + 24);
-    }
-
-    /// <summary>布局动作按钮：水平排列，选区下方；越出屏幕则翻到选区上方，再不行放进选区内。</summary>
-    private static void LayoutToolbar(OverlayState state)
-    {
-        state.ToolbarButtons.Clear();
-        var actions = state.Options.ToolbarActions;
-        if (actions is null || actions.Count == 0 || state.Model.Selection is not { } sel)
-        {
-            return;
-        }
-
-        const int buttonWidth = 48;
-        const int buttonHeight = 32;
-        const int gap = 3;
-        const int padding = 5;
-        const int margin = 8;
-
-        var totalWidth = padding * 2 + actions.Count * buttonWidth + (actions.Count - 1) * gap;
-        var totalHeight = buttonHeight + padding * 2;
-
-        // 对标微信：右对齐选区右下角。
-        var x = Math.Clamp(sel.Right - totalWidth, 4, Math.Max(4, state.ScreenWidth - totalWidth - 4));
-
-        var y = sel.Bottom + margin;
-        if (y + totalHeight > state.ScreenHeight)
-        {
-            y = sel.Top - margin - totalHeight;
-        }
-
-        if (y < 0)
-        {
-            y = Math.Max(4, sel.Bottom - margin - totalHeight);
-        }
-
-        state.ToolbarBounds = new Native.RECT(x, y, x + totalWidth, y + totalHeight);
-
-        for (var i = 0; i < actions.Count; i++)
-        {
-            var bx = x + padding + i * (buttonWidth + gap);
-            var by = y + padding;
-            state.ToolbarButtons.Add(
-                (new Native.RECT(bx, by, bx + buttonWidth, by + buttonHeight),
-                    actions[i].Label, actions[i].Action));
-        }
-    }
-
-    /// <summary>绘制操作栏：深色圆角底 + 动作按钮（悬停高亮）。</summary>
-    private static void DrawToolbar(Graphics graphics, OverlayState state)
-    {
-        var bounds = state.ToolbarBounds;
-        var rect = new RectangleF(bounds.left, bounds.top, bounds.Width, bounds.Height);
-        using var path = RoundedRectPath(rect, 10);
-        using var background = new SolidBrush(Color.FromArgb(246, 24, 24, 30));
-        graphics.FillPath(background, path);
-        using var outline = new Pen(Color.FromArgb(60, 255, 255, 255), 1);
-        graphics.DrawPath(outline, path);
-
-        using var format = new StringFormat
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap,
-        };
-
-        for (var i = 0; i < state.ToolbarButtons.Count; i++)
-        {
-            var (buttonRect, label, _) = state.ToolbarButtons[i];
-            var hovered = i == state.ToolbarHover;
-            var buttonBounds = new RectangleF(buttonRect.left, buttonRect.top, buttonRect.Width, buttonRect.Height);
-
-            if (hovered)
-            {
-                using var hoverBrush = new SolidBrush(Color.FromArgb(210, 200, 60, 50));
-                using var hoverPath = RoundedRectPath(buttonBounds, 7);
-                graphics.FillPath(hoverBrush, hoverPath);
-            }
-
-            using var textBrush = new SolidBrush(hovered ? Color.White : Color.FromArgb(225, 235, 240));
-            graphics.DrawString(label, ToolbarFont, textBrush, buttonBounds, format);
-        }
-    }
-
-    /// <summary>连续圆角矩形路径（GDI+）。</summary>
-    private static System.Drawing.Drawing2D.GraphicsPath RoundedRectPath(RectangleF bounds, float radius)
-    {
-        var path = new System.Drawing.Drawing2D.GraphicsPath();
-        var diameter = radius * 2;
-        if (diameter <= 0)
-        {
-            path.AddRectangle(bounds);
-            return path;
-        }
-
-        path.AddArc(bounds.X, bounds.Y, diameter, diameter, 180, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Y, diameter, diameter, 270, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
-
-    private static int HitTestToolbar(OverlayState state, Native.POINT point)
-    {
-        for (var i = 0; i < state.ToolbarButtons.Count; i++)
-        {
-            var r = state.ToolbarButtons[i].Rect;
-            if (point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     private static void Invalidate(OverlayState state)

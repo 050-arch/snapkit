@@ -186,6 +186,159 @@ public class AnnotationSessionTests
         Assert.Equal(6, rect.LineWidth);
     }
 
+    // ── M3b：选中、移动、删除、文字 ─────────────────────────────────
+
+    [Fact]
+    public void 刚画好的标注自动选中()
+    {
+        var session = With(AnnotationTool.Rectangle);
+
+        Drag(session, 10, 10, 60, 60);
+
+        Assert.Equal(0, session.SelectedIndex);
+    }
+
+    [Fact]
+    public void 命中测试返回最上层的标注()
+    {
+        var session = With(AnnotationTool.Rectangle);
+        Drag(session, 0, 0, 100, 100);
+        Drag(session, 40, 40, 80, 80);
+
+        Assert.Equal(1, session.HitTest(50, 50));
+        Assert.Equal(0, session.HitTest(10, 10));
+        Assert.Null(session.HitTest(300, 300));
+    }
+
+    [Fact]
+    public void 斜线箭头只在线附近命中()
+    {
+        var session = With(AnnotationTool.Arrow);
+        Drag(session, 0, 0, 200, 200);
+
+        Assert.Equal(0, session.HitTest(100, 101));
+        Assert.Null(session.HitTest(180, 20)); // 在外接矩形内，但离线很远
+    }
+
+    [Fact]
+    public void 拖动选中的标注整体平移()
+    {
+        var session = With(AnnotationTool.Rectangle);
+        Drag(session, 10, 10, 60, 40);
+
+        Assert.True(session.BeginMove());
+        session.Move(5, 5);
+        session.EndMove(20, 30);
+
+        Assert.Equal(new AnnotationRect(30, 40, 50, 30), Assert.Single(session.Operations).RectShape!.Rect);
+    }
+
+    [Fact]
+    public void 移动可以撤销_没动不留撤销步骤()
+    {
+        var session = With(AnnotationTool.Pen);
+        Drag(session, 0, 0, 50, 0);
+
+        session.BeginMove();
+        session.EndMove(0, 0);
+        session.BeginMove();
+        session.EndMove(10, 0);
+
+        Assert.Equal(10, session.Operations[0].Stroke!.Points[0].X);
+        Assert.True(session.Undo()); // 撤销移动
+        Assert.Equal(0, session.Operations[0].Stroke!.Points[0].X);
+        Assert.True(session.Undo()); // 撤销画笔本身
+        Assert.False(session.HasOperations);
+        Assert.False(session.Undo());
+    }
+
+    [Fact]
+    public void 删除选中的标注并可撤销()
+    {
+        var session = With(AnnotationTool.Ellipse);
+        Drag(session, 0, 0, 40, 40);
+        Drag(session, 50, 50, 90, 90);
+        session.Select(0);
+
+        Assert.True(session.DeleteSelected());
+        Assert.Equal(new AnnotationRect(50, 50, 40, 40), Assert.Single(session.Operations).RectShape!.Rect);
+        Assert.Null(session.SelectedIndex);
+
+        Assert.True(session.Undo());
+        Assert.Equal(2, session.Operations.Count);
+    }
+
+    [Fact]
+    public void 没有选中时删除无效()
+    {
+        var session = With(AnnotationTool.Rectangle);
+        Drag(session, 0, 0, 40, 40);
+        session.Select(null);
+
+        Assert.False(session.DeleteSelected());
+        Assert.Single(session.Operations);
+    }
+
+    [Fact]
+    public void 文字工具不走拖动草稿()
+    {
+        var session = With(AnnotationTool.Text);
+
+        Assert.False(session.Begin(10, 10));
+    }
+
+    [Fact]
+    public void 添加文字使用当前颜色和字号并选中()
+    {
+        var session = With(AnnotationTool.Text);
+        session.SelectColor(2);
+        session.SelectSize(2);
+
+        Assert.True(session.AddText(12, 34, "你好 snapkit\n第二行  "));
+
+        var text = Assert.Single(session.Operations).Text!;
+        Assert.Equal(new AnnotationPoint(12, 34), text.Origin);
+        Assert.Equal("你好 snapkit\n第二行", text.Text);
+        Assert.Equal(AnnotationSession.Palette[2], text.Color);
+        Assert.Equal(30, text.FontSize);
+        Assert.Equal(0, session.SelectedIndex);
+    }
+
+    [Fact]
+    public void 空白文字不添加()
+    {
+        var session = With(AnnotationTool.Text);
+
+        Assert.False(session.AddText(0, 0, "  \n "));
+        Assert.False(session.HasOperations);
+        Assert.False(session.CanUndo);
+    }
+
+    [Fact]
+    public void 文字的外接矩形按行数和字数估算()
+    {
+        var session = With(AnnotationTool.Text);
+        session.SelectSize(0); // 16 px
+        session.AddText(0, 0, "中文字\nab");
+
+        var bounds = AnnotationGeometry.Bounds(session.Operations[0]);
+
+        Assert.Equal(48, bounds.Width, 3);        // 3 个全角字 × 16
+        Assert.Equal(2 * 16 * 1.2, bounds.Height, 3);
+    }
+
+    [Fact]
+    public void 文字缩放同时缩放位置和字号()
+    {
+        var session = With(AnnotationTool.Text);
+        session.AddText(10, 20, "x");
+
+        var text = AnnotationGeometry.Scale(session.Operations, 2)[0].Text!;
+
+        Assert.Equal(new AnnotationPoint(20, 40), text.Origin);
+        Assert.Equal(44, text.FontSize);
+    }
+
     [Fact]
     public void 缩放系数为1时原样返回()
     {

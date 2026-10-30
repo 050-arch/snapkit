@@ -2,7 +2,7 @@ using Ta.Core.Agent;
 
 namespace Ta.Platform.Overlay;
 
-/// <summary>覆盖层里可直接在选区上使用的标注工具（snapkit M3a）。</summary>
+/// <summary>覆盖层里可直接在选区上使用的标注工具（snapkit M3a；文字 M3b）。</summary>
 public enum AnnotationTool
 {
     Rectangle,
@@ -10,6 +10,7 @@ public enum AnnotationTool
     Arrow,
     Pen,
     Mosaic,
+    Text,
 }
 
 /// <summary>
@@ -38,6 +39,7 @@ public sealed class AnnotationSession
 
     private static readonly double[] LineWidths = { 2, 4, 6 };
     private static readonly double[] MosaicWidths = { 12, 20, 32 };
+    private static readonly double[] FontSizes = { 16, 22, 30 };
 
     /// <summary>马赛克块大小（像素）。</summary>
     public const double MosaicBlockSize = 10;
@@ -45,10 +47,12 @@ public sealed class AnnotationSession
     /// <summary>小于此尺寸的矩形/椭圆、短于此长度的箭头视为误触，不提交。</summary>
     public const double MinShapeSize = 3;
 
-    private readonly List<AnnotationOperation> _operations = new();
+    private List<AnnotationOperation> _operations = new();
+    private readonly Stack<List<AnnotationOperation>> _history = new();
     private readonly List<AnnotationPoint> _draftPoints = new();
     private AnnotationPoint _draftStart;
     private AnnotationPoint _draftEnd;
+    private AnnotationOperation? _moveOriginal;
     private int _nextId = 1;
 
     public AnnotationTool? ActiveTool { get; private set; }
@@ -62,16 +66,129 @@ public sealed class AnnotationSession
     /// <summary>当前工具当前档位的线宽（马赛克为画笔宽度）。</summary>
     public double LineWidth => ActiveTool == AnnotationTool.Mosaic ? MosaicWidths[SizeLevel] : LineWidths[SizeLevel];
 
+    /// <summary>文字工具当前档位的字号（像素）。</summary>
+    public double FontSize => FontSizes[SizeLevel];
+
     public bool IsDrafting { get; private set; }
 
     public IReadOnlyList<AnnotationOperation> Operations => _operations;
 
     public bool HasOperations => _operations.Count > 0;
 
+    /// <summary>
+    /// 是否有可撤销的步骤。撤销以快照为单位（snapkit M3b）：新增、移动、删除各算一步。
+    /// </summary>
+    public bool CanUndo => _history.Count > 0 && !IsDrafting && !IsMoving;
+
+    /// <summary>当前选中的标注（可拖动、按 Delete 删除）；没有选中时为 null。</summary>
+    public int? SelectedIndex { get; private set; }
+
+    public AnnotationOperation? Selected => SelectedIndex is { } i ? _operations[i] : null;
+
+    /// <summary>正在拖动选中的标注。</summary>
+    public bool IsMoving { get; private set; }
+
+    /// <summary>
+    /// 命中测试：返回包含该点的最上层标注（后画的在上）；没有返回 null。
+    /// 判定用外接矩形加上半个线宽和 4 像素的容差，细线也好点中。
+    /// </summary>
+    public int? HitTest(double x, double y)
+    {
+        for (var i = _operations.Count - 1; i >= 0; i--)
+        {
+            if (AnnotationGeometry.Hit(_operations[i], x, y, tolerance: 4))
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    public void Select(int? index) =>
+        SelectedIndex = index is { } i && i >= 0 && i < _operations.Count ? i : null;
+
+    /// <summary>开始拖动选中的标注。</summary>
+    public bool BeginMove()
+    {
+        if (Selected is not { } selected || IsDrafting || IsMoving)
+        {
+            return false;
+        }
+
+        PushHistory();
+        _moveOriginal = selected;
+        IsMoving = true;
+        return true;
+    }
+
+    /// <summary>拖动中：(dx, dy) 是相对拖动起点的累计位移。</summary>
+    public void Move(double dx, double dy)
+    {
+        if (!IsMoving || SelectedIndex is not { } i || _moveOriginal is null)
+        {
+            return;
+        }
+
+        _operations[i] = AnnotationGeometry.Translate(_moveOriginal, dx, dy);
+    }
+
+    /// <summary>结束拖动。没有实际移动时不留撤销步骤。</summary>
+    public void EndMove(double dx, double dy)
+    {
+        if (!IsMoving)
+        {
+            return;
+        }
+
+        Move(dx, dy);
+        IsMoving = false;
+        _moveOriginal = null;
+
+        if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5)
+        {
+            _history.Pop();
+        }
+    }
+
+    /// <summary>删除选中的标注。</summary>
+    public bool DeleteSelected()
+    {
+        if (SelectedIndex is not { } i || IsDrafting || IsMoving)
+        {
+            return false;
+        }
+
+        PushHistory();
+        _operations.RemoveAt(i);
+        SelectedIndex = null;
+        return true;
+    }
+
+    /// <summary>
+    /// 添加文字标注（snapkit M3b）。<paramref name="origin"/> 是文字左上角，与配方渲染器的
+    /// 约定一致（第一条基线在 origin.y + fontSize）。空白文字不添加。
+    /// </summary>
+    public bool AddText(double x, double y, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        PushHistory();
+        _operations.Add(AnnotationOperation.CreateText(new AnnotationTextOperation(
+            $"s{_nextId++}", new AnnotationPoint(x, y), text.TrimEnd(), Color, FontSize)));
+        SelectedIndex = _operations.Count - 1;
+        return true;
+    }
+
+    private void PushHistory() => _history.Push(new List<AnnotationOperation>(_operations));
+
     /// <summary>点选工具；再点同一个工具取消选择（回到可调整选区的状态）。</summary>
     public void ToggleTool(AnnotationTool tool)
     {
-        if (IsDrafting)
+        if (IsDrafting || IsMoving)
         {
             return;
         }
@@ -83,10 +200,10 @@ public sealed class AnnotationSession
 
     public void SelectSize(int level) => SizeLevel = Math.Clamp(level, 0, SizeLevels - 1);
 
-    /// <summary>开始画草稿。没有选中工具时返回 false。</summary>
+    /// <summary>开始画草稿。没有选中工具（或选的是文字工具）时返回 false。</summary>
     public bool Begin(double x, double y)
     {
-        if (ActiveTool is null || IsDrafting)
+        if (ActiveTool is null or AnnotationTool.Text || IsDrafting || IsMoving)
         {
             return false;
         }
@@ -137,8 +254,12 @@ public sealed class AnnotationSession
             return false;
         }
 
+        PushHistory();
         _operations.Add(operation);
         _nextId++;
+
+        // 刚画好的标注自动选中，可以立即拖动调整位置（对标微信）。
+        SelectedIndex = _operations.Count - 1;
         return true;
     }
 
@@ -149,15 +270,16 @@ public sealed class AnnotationSession
         _draftPoints.Clear();
     }
 
-    /// <summary>撤销最后一个标注。没有可撤销的返回 false。</summary>
+    /// <summary>撤销上一步（新增、移动或删除）。没有可撤销的返回 false。</summary>
     public bool Undo()
     {
-        if (IsDrafting || _operations.Count == 0)
+        if (!CanUndo)
         {
             return false;
         }
 
-        _operations.RemoveAt(_operations.Count - 1);
+        _operations = _history.Pop();
+        SelectedIndex = null;
         return true;
     }
 
@@ -209,6 +331,7 @@ public sealed class AnnotationSession
                 return AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation(
                     id, AnnotationMosaicMode.Brush, Rect: null, _draftPoints.ToArray(), width, MosaicBlockSize));
 
+            // 文字不走拖动草稿，见 AddText。
             default:
                 return null;
         }
@@ -255,7 +378,144 @@ public static class AnnotationGeometry
                 LineWidth = op.Mosaic.LineWidth * factor,
                 Scale = op.Mosaic.Scale * factor,
             }),
+            AnnotationOperationType.Text => AnnotationOperation.CreateText(
+                op.Text! with { Origin = P(op.Text!.Origin), FontSize = op.Text.FontSize * factor }),
             _ => op,
         }).ToList();
+    }
+
+    /// <summary>整体平移一个标注（snapkit M3b：拖动选中的标注）。</summary>
+    public static AnnotationOperation Translate(AnnotationOperation op, double dx, double dy)
+    {
+        AnnotationPoint P(AnnotationPoint p) => new(p.X + dx, p.Y + dy);
+        AnnotationRect R(AnnotationRect r) => r with { X = r.X + dx, Y = r.Y + dy };
+        AnnotationPoint[] Ps(AnnotationPoint[] ps) => ps.Select(P).ToArray();
+
+        return op.Type switch
+        {
+            AnnotationOperationType.Rectangle => AnnotationOperation.CreateRectangle(op.RectShape! with { Rect = R(op.RectShape!.Rect) }),
+            AnnotationOperationType.Ellipse => AnnotationOperation.CreateEllipse(op.RectShape! with { Rect = R(op.RectShape!.Rect) }),
+            AnnotationOperationType.Arrow => AnnotationOperation.CreateArrow(op.Arrow! with { Start = P(op.Arrow!.Start), End = P(op.Arrow.End) }),
+            AnnotationOperationType.Pen => AnnotationOperation.CreatePen(op.Stroke! with { Points = Ps(op.Stroke!.Points) }),
+            AnnotationOperationType.Highlighter => AnnotationOperation.CreateHighlighter(op.Stroke! with { Points = Ps(op.Stroke!.Points) }),
+            AnnotationOperationType.Mosaic => AnnotationOperation.CreateMosaic(op.Mosaic! with
+            {
+                Rect = op.Mosaic!.Rect is { } rect ? R(rect) : null,
+                Points = op.Mosaic.Points is { } points ? Ps(points) : null,
+            }),
+            AnnotationOperationType.Text => AnnotationOperation.CreateText(op.Text! with { Origin = P(op.Text!.Origin) }),
+            _ => op,
+        };
+    }
+
+    /// <summary>
+    /// 标注的外接矩形（含线宽）。文字按字号估算：全角字符宽 1 em、其余 0.55 em，行高 1.2 em
+    /// （与配方渲染器的行距系数一致），足够用于命中测试和选中框。
+    /// </summary>
+    public static AnnotationRect Bounds(AnnotationOperation op)
+    {
+        static AnnotationRect FromPoints(IEnumerable<AnnotationPoint> points, double pad)
+        {
+            var list = points.ToList();
+            if (list.Count == 0)
+            {
+                return default;
+            }
+
+            var minX = list.Min(p => p.X) - pad;
+            var minY = list.Min(p => p.Y) - pad;
+            var maxX = list.Max(p => p.X) + pad;
+            var maxY = list.Max(p => p.Y) + pad;
+            return new AnnotationRect(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY));
+        }
+
+        static AnnotationRect Inflate(AnnotationRect r, double pad) =>
+            new(r.X - pad, r.Y - pad, r.Width + pad * 2, r.Height + pad * 2);
+
+        switch (op.Type)
+        {
+            case AnnotationOperationType.Rectangle:
+            case AnnotationOperationType.Ellipse:
+                return Inflate(op.RectShape!.Rect, op.RectShape.LineWidth / 2);
+
+            case AnnotationOperationType.Arrow:
+                return FromPoints(new[] { op.Arrow!.Start, op.Arrow.End }, op.Arrow.LineWidth * 2);
+
+            case AnnotationOperationType.Pen:
+            case AnnotationOperationType.Highlighter:
+                return FromPoints(op.Stroke!.Points, op.Stroke.LineWidth / 2);
+
+            case AnnotationOperationType.Mosaic:
+                return op.Mosaic!.Rect ?? FromPoints(op.Mosaic.Points ?? Array.Empty<AnnotationPoint>(), op.Mosaic.LineWidth / 2);
+
+            case AnnotationOperationType.Text:
+            {
+                var text = op.Text!;
+                var lines = text.Text.Split('\n');
+                var width = lines.Max(line => line.Sum(c => c > 0x2E80 ? 1.0 : 0.55)) * text.FontSize;
+                var height = lines.Length * text.FontSize * 1.2;
+                return new AnnotationRect(text.Origin.X, text.Origin.Y, Math.Max(width, text.FontSize), height);
+            }
+
+            default:
+                return default;
+        }
+    }
+
+    /// <summary>
+    /// 命中测试。线状标注（箭头、画笔、马赛克）按到线段的距离判定，避免一笔长斜线的
+    /// 外接矩形吞掉大片区域；矩形、椭圆、文字按外接矩形判定（点到内部也算选中）。
+    /// </summary>
+    public static bool Hit(AnnotationOperation op, double x, double y, double tolerance)
+    {
+        switch (op.Type)
+        {
+            case AnnotationOperationType.Arrow:
+                return DistanceToSegment(op.Arrow!.Start, op.Arrow.End, x, y) <= op.Arrow.LineWidth * 1.5 + tolerance;
+
+            case AnnotationOperationType.Pen:
+            case AnnotationOperationType.Highlighter:
+                return DistanceToPolyline(op.Stroke!.Points, x, y) <= op.Stroke.LineWidth / 2 + tolerance;
+
+            case AnnotationOperationType.Mosaic when op.Mosaic!.Points is { } points:
+                return DistanceToPolyline(points, x, y) <= op.Mosaic.LineWidth / 2 + tolerance;
+
+            default:
+                var b = Bounds(op);
+                return x >= b.X - tolerance && x <= b.X + b.Width + tolerance
+                       && y >= b.Y - tolerance && y <= b.Y + b.Height + tolerance;
+        }
+    }
+
+    private static double DistanceToPolyline(AnnotationPoint[] points, double x, double y)
+    {
+        if (points.Length == 0)
+        {
+            return double.PositiveInfinity;
+        }
+
+        if (points.Length == 1)
+        {
+            return Math.Sqrt(Math.Pow(points[0].X - x, 2) + Math.Pow(points[0].Y - y, 2));
+        }
+
+        var best = double.PositiveInfinity;
+        for (var i = 1; i < points.Length; i++)
+        {
+            best = Math.Min(best, DistanceToSegment(points[i - 1], points[i], x, y));
+        }
+
+        return best;
+    }
+
+    private static double DistanceToSegment(AnnotationPoint a, AnnotationPoint b, double x, double y)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var lengthSquared = dx * dx + dy * dy;
+        var t = lengthSquared == 0 ? 0 : Math.Clamp(((x - a.X) * dx + (y - a.Y) * dy) / lengthSquared, 0, 1);
+        var px = a.X + t * dx - x;
+        var py = a.Y + t * dy - y;
+        return Math.Sqrt(px * px + py * py);
     }
 }

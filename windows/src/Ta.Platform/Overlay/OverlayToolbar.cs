@@ -12,6 +12,7 @@ public enum ToolbarIcon
     Arrow,
     Pen,
     Mosaic,
+    Text,
     Undo,
     Translate,
     ExtractText,
@@ -400,6 +401,15 @@ internal static class ToolbarPainter
                 }
 
                 g.DrawRectangle(pen, x + 3.5f, y + 3.5f, 13.5f, 13.5f);
+                break;
+
+            case ToolbarIcon.Text:
+                // 衬线 “T”：横 + 竖 + 底部短横
+                g.DrawLine(pen, P(4.5f, 4.5f), P(15.5f, 4.5f));
+                g.DrawLine(pen, P(4.5f, 4.5f), P(4.5f, 6.5f));
+                g.DrawLine(pen, P(15.5f, 4.5f), P(15.5f, 6.5f));
+                g.DrawLine(pen, P(10, 4.5f), P(10, 15.5f));
+                g.DrawLine(pen, P(7.5f, 15.5f), P(12.5f, 15.5f));
                 break;
 
             case ToolbarIcon.Undo:

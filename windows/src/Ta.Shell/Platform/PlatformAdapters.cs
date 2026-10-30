@@ -49,6 +49,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         ToolbarItem.ForTool(AnnotationTool.Arrow, ToolbarIcon.Arrow, "箭头"),
         ToolbarItem.ForTool(AnnotationTool.Pen, ToolbarIcon.Pen, "画笔"),
         ToolbarItem.ForTool(AnnotationTool.Mosaic, ToolbarIcon.Mosaic, "马赛克"),
+        ToolbarItem.ForTool(AnnotationTool.Text, ToolbarIcon.Text, "文字（Ctrl+Enter 完成输入）"),
 
         new(ToolbarIcon.Translate, "翻译", (int)CaptureQuickAction.TranslateText, StartsGroup: true),
         new(ToolbarIcon.ExtractText, "提取文字", (int)CaptureQuickAction.LocalOcr),

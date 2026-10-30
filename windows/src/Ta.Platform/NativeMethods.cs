@@ -77,6 +77,7 @@ internal static class Native
     // ── 光标与视觉常量（对齐 Mac 版 SelectionOverlayView.swift）────
     public const nint IDC_CROSS = 32515;
     public const nint IDC_ARROW = 32512;
+    public const nint IDC_IBEAM = 32513;
     public const nint IDC_SIZENWSE = 32642;
     public const nint IDC_SIZENESW = 32643;
     public const nint IDC_SIZEWE = 32644;
@@ -397,6 +398,73 @@ internal static class Native
     public static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
     public const int COLORONCOLOR = 3;
+
+    // ── 文字输入框（snapkit M3b）────────────────────────────────────
+    public const uint WS_CHILD = 0x4000_0000;
+    public const uint WS_VISIBLE = 0x1000_0000;
+    public const uint WS_BORDER = 0x0080_0000;
+    public const uint ES_MULTILINE = 0x0004;
+    public const uint ES_AUTOVSCROLL = 0x0040;
+    public const uint ES_AUTOHSCROLL = 0x0080;
+    public const uint ES_WANTRETURN = 0x1000;
+    public const int SW_SHOW = 5;
+    public const int GWLP_WNDPROC = -4;
+    public const uint WM_SETFONT = 0x0030;
+    public const uint WM_CHAR = 0x0102;
+    public const uint WM_COMMAND = 0x0111;
+    public const uint WM_CTLCOLOREDIT = 0x0133;
+    public const uint EM_SETMARGINS = 0x00D3;
+    public const int EC_LEFTMARGIN = 0x0001;
+    public const int EC_RIGHTMARGIN = 0x0002;
+    public const int EN_CHANGE = 0x0300;
+    public const int VK_DELETE = 0x2E;
+    public const int VK_BACK = 0x08;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport(User32)]
+    public static extern IntPtr CallWindowProcW(IntPtr previous, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport(User32)]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport(User32)]
+    public static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport(User32)]
+    public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextW(IntPtr hWnd, [Out] char[] buffer, int maxCount);
+
+    [DllImport(Gdi32, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFontW(
+        int height, int width, int escapement, int orientation, int weight,
+        uint italic, uint underline, uint strikeOut, uint charSet, uint outPrecision,
+        uint clipPrecision, uint quality, uint pitchAndFamily, string faceName);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport(Gdi32)]
+    public static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport(Gdi32)]
+    public static extern uint SetBkColor(IntPtr hdc, uint color);
+
+    [DllImport(Gdi32, CharSet = CharSet.Unicode)]
+    public static extern bool GetTextExtentPoint32W(IntPtr hdc, string text, int length, out SIZE size);
 
     // ── 修饰键（snapkit M3a：Ctrl+Z 撤销）──────────────────────────
     public const int VK_CONTROL = 0x11;

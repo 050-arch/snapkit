@@ -86,6 +86,22 @@ internal sealed class OverlayState
 
     public System.Drawing.Bitmap? MosaicPreviewImage { get; set; }
 
+    /// <summary>正在输入的文字框（snapkit M3b）；没有时为 null。</summary>
+    public TextInputBox? TextInput { get; set; }
+
+    /// <summary>当前文字框对应的标注左上角（选区内局部坐标）。</summary>
+    public (double X, double Y) TextOrigin { get; set; }
+
+    /// <summary>
+    /// 本次会话是否用过文字框。文字框会把前台抢过来，截图结束时要把前台还给原来的应用。
+    /// </summary>
+    public bool TookForeground { get; set; }
+
+    /// <summary>拖动选中标注时的起点（客户区坐标）。</summary>
+    public Native.POINT MoveStart { get; set; }
+
+    public bool IsTextEditing => TextInput?.IsOpen == true;
+
     /// <summary>冻结帧像素 / 覆盖层客户区像素。100% 缩放时为 1。</summary>
     public double FrameScale => Options.FrozenFrame is { } frame ? (double)frame.Width / ScreenWidth : 1;
 

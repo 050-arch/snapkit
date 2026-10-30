@@ -103,6 +103,16 @@ public sealed record AnnotationMagnifyOperation(
     double Factor);
 
 /// <summary>
+/// 表情贴纸（snapkit 扩展，Mac 版没有）：以 <paramref name="Center"/> 为中心、边长 <paramref name="Size"/>
+/// 的彩色 emoji。JSON 类型名 <c>sticker</c>。
+/// </summary>
+public sealed record AnnotationStickerOperation(
+    string Id,
+    AnnotationPoint Center,
+    string Emoji,
+    double Size);
+
+/// <summary>
 /// 橡皮操作。⚠️ JSON 键是 <c>targetIds</c>（小写 d），
 /// 从 Swift 的 targetIDs 映射而来 —— 这是最容易写错的一处。
 /// </summary>
@@ -123,6 +133,9 @@ public enum AnnotationOperationType
     Blur,
     Magnify,
     Eraser,
+
+    /// <summary>表情贴纸（snapkit 扩展）。放在最后，不改变上游各类型的枚举值。</summary>
+    Sticker,
 }
 
 /// <summary>
@@ -144,6 +157,7 @@ public sealed class AnnotationOperation
     public AnnotationBlurOperation? Blur { get; init; }
     public AnnotationMagnifyOperation? Magnify { get; init; }
     public AnnotationEraserOperation? Eraser { get; init; }
+    public AnnotationStickerOperation? Sticker { get; init; }
 
     /// <summary>
     /// 元素 ID。crop 与 eraser 没有 ID（返回 null）。
@@ -160,6 +174,7 @@ public sealed class AnnotationOperation
         AnnotationOperationType.Mosaic => Mosaic?.Id,
         AnnotationOperationType.Blur => Blur?.Id,
         AnnotationOperationType.Magnify => Magnify?.Id,
+        AnnotationOperationType.Sticker => Sticker?.Id,
         _ => null,
     };
 
@@ -200,4 +215,7 @@ public sealed class AnnotationOperation
 
     public static AnnotationOperation CreateEraser(AnnotationEraserOperation op) =>
         new() { Type = AnnotationOperationType.Eraser, Eraser = op };
+
+    public static AnnotationOperation CreateSticker(AnnotationStickerOperation op) =>
+        new() { Type = AnnotationOperationType.Sticker, Sticker = op };
 }

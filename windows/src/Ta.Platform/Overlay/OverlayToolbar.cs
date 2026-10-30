@@ -13,6 +13,7 @@ public enum ToolbarIcon
     Pen,
     Mosaic,
     Text,
+    Emoji,
     Undo,
     Translate,
     ExtractText,
@@ -300,7 +301,7 @@ internal static class ToolbarPainter
             g.DrawPath(border, path);
         }
 
-        var swatch = session.ActiveTool == AnnotationTool.Mosaic ? IconColor : ToColor(session.Color);
+        var swatch = session.ActiveTool is AnnotationTool.Mosaic or AnnotationTool.Emoji ? IconColor : ToColor(session.Color);
         for (var i = 0; i < layout.Sizes.Count; i++)
         {
             var r = layout.Sizes[i];
@@ -322,6 +323,12 @@ internal static class ToolbarPainter
             using var separator = new Pen(Border, 1);
             var sx = layout.Colors[0].Left - OptionsBarLayout.SectionSpacing / 2;
             g.DrawLine(separator, sx, b.Top + 8, sx, b.Bottom - 8);
+        }
+
+        if (session.ActiveTool == AnnotationTool.Emoji)
+        {
+            DrawEmojiChoices(g, layout, session, hoverColor);
+            return;
         }
 
         for (var i = 0; i < layout.Colors.Count; i++)
@@ -348,6 +355,62 @@ internal static class ToolbarPainter
                 g.DrawRectangle(ring, left - 3, top - 3, size + 6, size + 6);
             }
         }
+    }
+
+    /// <summary>表情工具的二级栏：彩色 emoji 选择（snapkit M3c），选中项带蓝色底。</summary>
+    private static void DrawEmojiChoices(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hover)
+    {
+        const int size = 20;
+        for (var i = 0; i < layout.Colors.Count; i++)
+        {
+            var r = layout.Colors[i];
+            if (i == session.EmojiIndex || i == hover)
+            {
+                using var cell = RoundedRect(new RectangleF(r.Left + 1, r.Top + 1, r.Width - 2, r.Height - 2), 4);
+                using var cellFill = new SolidBrush(i == session.EmojiIndex ? Active : Hover);
+                g.FillPath(cellFill, cell);
+            }
+
+            if (EmojiImage(AnnotationSession.EmojiPalette[i], size) is { } image)
+            {
+                g.DrawImage(image, r.Left + (r.Width - size) / 2, r.Top + (r.Height - size) / 2, size, size);
+            }
+        }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, int), Bitmap?> EmojiImages = new();
+
+    /// <summary>彩色 emoji 的 GDI+ 位图（按 emoji 与尺寸缓存），用于二级栏和拖动预览。</summary>
+    internal static Bitmap? EmojiImage(string emoji, int size) =>
+        EmojiImages.GetOrAdd((emoji, size), key =>
+            Ta.Platform.Drawing.EmojiRasterizer.Rasterize(key.Item1, key.Item2) is { } rgba ? ToBitmap(rgba) : null);
+
+    /// <summary>非预乘 RGBA → GDI+ 32bppArgb（BGRA）。</summary>
+    internal static Bitmap ToBitmap(Ta.Core.Imaging.RgbaBitmap image)
+    {
+        var bitmap = new Bitmap(image.Width, image.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var data = bitmap.LockBits(new Rectangle(0, 0, image.Width, image.Height),
+            System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            var row = new byte[image.Stride];
+            for (var y = 0; y < image.Height; y++)
+            {
+                Array.Copy(image.Pixels, (long)y * image.Stride, row, 0, image.Stride);
+                for (var i = 0; i < row.Length; i += 4)
+                {
+                    (row[i], row[i + 2]) = (row[i + 2], row[i]); // RGBA → BGRA
+                }
+
+                System.Runtime.InteropServices.Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, row.Length);
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        return bitmap;
     }
 
     internal static Color ToColor(Ta.Core.Agent.AnnotationColor c) => Color.FromArgb(
@@ -410,6 +473,14 @@ internal static class ToolbarPainter
                 g.DrawLine(pen, P(15.5f, 4.5f), P(15.5f, 6.5f));
                 g.DrawLine(pen, P(10, 4.5f), P(10, 15.5f));
                 g.DrawLine(pen, P(7.5f, 15.5f), P(12.5f, 15.5f));
+                break;
+
+            case ToolbarIcon.Emoji:
+                // 线性笑脸：圆 + 两只眼睛 + 微笑
+                g.DrawEllipse(pen, x + 3, y + 3, 14, 14);
+                g.FillEllipse(brush, x + 7, y + 7.5f, 1.8f, 1.8f);
+                g.FillEllipse(brush, x + 11.2f, y + 7.5f, 1.8f, 1.8f);
+                g.DrawArc(pen, x + 6.5f, y + 8, 7, 5.5f, 20, 140);
                 break;
 
             case ToolbarIcon.Undo:

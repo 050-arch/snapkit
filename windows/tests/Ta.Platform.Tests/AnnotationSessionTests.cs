@@ -339,6 +339,56 @@ public class AnnotationSessionTests
         Assert.Equal(44, text.FontSize);
     }
 
+    // ── M3c：表情贴纸 ───────────────────────────────────────────────
+
+    [Fact]
+    public void 单击放置当前emoji并选中()
+    {
+        var session = With(AnnotationTool.Emoji);
+        session.SelectEmoji(4);
+        session.SelectSize(2);
+
+        Assert.False(session.Begin(10, 10)); // 不走拖动草稿
+        Assert.True(session.AddSticker(50, 60));
+
+        var sticker = Assert.Single(session.Operations).Sticker!;
+        Assert.Equal(AnnotationSession.EmojiPalette[4], sticker.Emoji);
+        Assert.Equal(new AnnotationPoint(50, 60), sticker.Center);
+        Assert.Equal(72, sticker.Size);
+        Assert.Equal(0, session.SelectedIndex);
+    }
+
+    [Fact]
+    public void 贴纸可以命中拖动和撤销()
+    {
+        var session = With(AnnotationTool.Emoji);
+        session.SelectSize(1); // 48
+        session.AddSticker(100, 100);
+
+        Assert.Equal(0, session.HitTest(120, 80));   // 在 48×48 范围内
+        Assert.Null(session.HitTest(130, 100));      // 超出半边长 24 + 容差 4
+
+        session.BeginMove();
+        session.EndMove(10, -5);
+        Assert.Equal(new AnnotationPoint(110, 95), session.Operations[0].Sticker!.Center);
+
+        Assert.True(session.Undo());
+        Assert.Equal(new AnnotationPoint(100, 100), session.Operations[0].Sticker!.Center);
+    }
+
+    [Fact]
+    public void 贴纸缩放同时缩放中心和边长()
+    {
+        var session = With(AnnotationTool.Emoji);
+        session.SelectSize(0); // 32
+        session.AddSticker(10, 20);
+
+        var sticker = AnnotationGeometry.Scale(session.Operations, 1.5)[0].Sticker!;
+
+        Assert.Equal(new AnnotationPoint(15, 30), sticker.Center);
+        Assert.Equal(48, sticker.Size);
+    }
+
     [Fact]
     public void 缩放系数为1时原样返回()
     {

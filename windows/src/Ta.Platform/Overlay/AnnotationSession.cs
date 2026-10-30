@@ -11,6 +11,7 @@ public enum AnnotationTool
     Pen,
     Mosaic,
     Text,
+    Emoji,
 }
 
 /// <summary>
@@ -34,12 +35,19 @@ public sealed class AnnotationSession
         new AnnotationColor(1, 1, 1),
     };
 
+    /// <summary>表情贴纸的可选 emoji（snapkit M3c）。</summary>
+    public static readonly IReadOnlyList<string> EmojiPalette = new[]
+    {
+        "😀", "😂", "😍", "😭", "👍", "❤️", "✅", "❌",
+    };
+
     /// <summary>三档粗细（小/中/大）。</summary>
     public const int SizeLevels = 3;
 
     private static readonly double[] LineWidths = { 2, 4, 6 };
     private static readonly double[] MosaicWidths = { 12, 20, 32 };
     private static readonly double[] FontSizes = { 16, 22, 30 };
+    private static readonly double[] StickerSizes = { 32, 48, 72 };
 
     /// <summary>马赛克块大小（像素）。</summary>
     public const double MosaicBlockSize = 10;
@@ -68,6 +76,30 @@ public sealed class AnnotationSession
 
     /// <summary>文字工具当前档位的字号（像素）。</summary>
     public double FontSize => FontSizes[SizeLevel];
+
+    public int EmojiIndex { get; private set; }
+
+    public string Emoji => EmojiPalette[EmojiIndex];
+
+    /// <summary>表情贴纸当前档位的边长（像素）。</summary>
+    public double StickerSize => StickerSizes[SizeLevel];
+
+    public void SelectEmoji(int index) => EmojiIndex = Math.Clamp(index, 0, EmojiPalette.Count - 1);
+
+    /// <summary>以 (x, y) 为中心放一个当前选中的 emoji，并选中它（snapkit M3c）。</summary>
+    public bool AddSticker(double x, double y)
+    {
+        if (IsDrafting || IsMoving)
+        {
+            return false;
+        }
+
+        PushHistory();
+        _operations.Add(AnnotationOperation.CreateSticker(new AnnotationStickerOperation(
+            $"s{_nextId++}", new AnnotationPoint(x, y), Emoji, StickerSize)));
+        SelectedIndex = _operations.Count - 1;
+        return true;
+    }
 
     public bool IsDrafting { get; private set; }
 
@@ -200,10 +232,10 @@ public sealed class AnnotationSession
 
     public void SelectSize(int level) => SizeLevel = Math.Clamp(level, 0, SizeLevels - 1);
 
-    /// <summary>开始画草稿。没有选中工具（或选的是文字工具）时返回 false。</summary>
+    /// <summary>开始画草稿。没有选中工具（或选的是文字、表情这类单击放置的工具）时返回 false。</summary>
     public bool Begin(double x, double y)
     {
-        if (ActiveTool is null or AnnotationTool.Text || IsDrafting || IsMoving)
+        if (ActiveTool is null or AnnotationTool.Text or AnnotationTool.Emoji || IsDrafting || IsMoving)
         {
             return false;
         }
@@ -380,6 +412,8 @@ public static class AnnotationGeometry
             }),
             AnnotationOperationType.Text => AnnotationOperation.CreateText(
                 op.Text! with { Origin = P(op.Text!.Origin), FontSize = op.Text.FontSize * factor }),
+            AnnotationOperationType.Sticker => AnnotationOperation.CreateSticker(
+                op.Sticker! with { Center = P(op.Sticker!.Center), Size = op.Sticker.Size * factor }),
             _ => op,
         }).ToList();
     }
@@ -404,6 +438,7 @@ public static class AnnotationGeometry
                 Points = op.Mosaic.Points is { } points ? Ps(points) : null,
             }),
             AnnotationOperationType.Text => AnnotationOperation.CreateText(op.Text! with { Origin = P(op.Text!.Origin) }),
+            AnnotationOperationType.Sticker => AnnotationOperation.CreateSticker(op.Sticker! with { Center = P(op.Sticker!.Center) }),
             _ => op,
         };
     }
@@ -455,6 +490,13 @@ public static class AnnotationGeometry
                 var width = lines.Max(line => line.Sum(c => c > 0x2E80 ? 1.0 : 0.55)) * text.FontSize;
                 var height = lines.Length * text.FontSize * 1.2;
                 return new AnnotationRect(text.Origin.X, text.Origin.Y, Math.Max(width, text.FontSize), height);
+            }
+
+            case AnnotationOperationType.Sticker:
+            {
+                var sticker = op.Sticker!;
+                return new AnnotationRect(
+                    sticker.Center.X - sticker.Size / 2, sticker.Center.Y - sticker.Size / 2, sticker.Size, sticker.Size);
             }
 
             default:

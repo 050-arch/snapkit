@@ -126,6 +126,10 @@ public sealed class TaAgentAnnotationRenderer
                     DrawMagnify(element.Magnify!, baseImage, drawer);
                     break;
 
+                case AnnotationOperationType.Sticker:
+                    DrawSticker(element.Sticker!, canvas);
+                    break;
+
                 case AnnotationOperationType.Crop:
                 case AnnotationOperationType.Eraser:
                     // Mac:67-68 —— 不绘制。
@@ -457,6 +461,57 @@ public sealed class TaAgentAnnotationRenderer
         drawer.FillPolygon(
             StrokeGeometry.ClosedStrokeOutline(ring, MagnifyRingWidth),
             Rgba.White);
+    }
+
+    /// <summary>
+    /// 表情贴纸（snapkit 扩展）：彩色 emoji 位图以中心点放置，按 alpha 做 source-over 混合。
+    /// emoji 由 <see cref="Ta.Platform.Drawing.EmojiRasterizer"/>（Direct2D 彩色字体）渲染；
+    /// 渲染不可用时静默跳过，不让整张图失败。
+    /// </summary>
+    private static void DrawSticker(AnnotationStickerOperation operation, RgbaBitmap canvas)
+    {
+        var size = (int)Math.Round(operation.Size);
+        if (Ta.Platform.Drawing.EmojiRasterizer.Rasterize(operation.Emoji, size) is not { } sticker)
+        {
+            return;
+        }
+
+        var left = (int)Math.Round(operation.Center.X - size / 2.0);
+        var top = (int)Math.Round(operation.Center.Y - size / 2.0);
+        var source = sticker.Pixels;
+        var target = canvas.Pixels;
+
+        for (var y = 0; y < size; y++)
+        {
+            var ty = top + y;
+            if (ty < 0 || ty >= canvas.Height)
+            {
+                continue;
+            }
+
+            for (var x = 0; x < size; x++)
+            {
+                var tx = left + x;
+                if (tx < 0 || tx >= canvas.Width)
+                {
+                    continue;
+                }
+
+                var s = (y * size + x) * 4;
+                var a = source[s + 3];
+                if (a == 0)
+                {
+                    continue;
+                }
+
+                var t = (ty * canvas.Width + tx) * 4;
+                var inverse = 255 - a;
+                target[t] = (byte)((source[s] * a + target[t] * inverse + 127) / 255);
+                target[t + 1] = (byte)((source[s + 1] * a + target[t + 1] * inverse + 127) / 255);
+                target[t + 2] = (byte)((source[s + 2] * a + target[t + 2] * inverse + 127) / 255);
+                target[t + 3] = (byte)Math.Max(target[t + 3], a);
+            }
+        }
     }
 
     private static List<PointD> EllipseOf(AnnotationRect rect) =>

@@ -225,6 +225,20 @@ public sealed record AnnotationRecipe
 
                 break;
 
+            case AnnotationOperationType.Sticker:
+            {
+                var sticker = operation.Sticker!;
+                RequireId(sticker.Id);
+
+                if (!sticker.Center.IsFinite || string.IsNullOrEmpty(sticker.Emoji))
+                {
+                    throw new AnnotationRecipeValidationError("sticker 需要有限坐标和非空 emoji。");
+                }
+
+                RequireWidth(sticker.Size, "size");
+                break;
+            }
+
             case AnnotationOperationType.Eraser:
             {
                 var ids = operation.Eraser!.TargetIds;

@@ -111,6 +111,12 @@ public sealed class SelectionOverlay : IDisposable
         backdrop.DrawZoom(hdc, new Native.RECT(0, 0, ZoomSource * ZoomFactor, ZoomSource * ZoomFactor), 8, 8, ZoomSource);
         using var graphics = Graphics.FromHdc(hdc);
         graphics.DrawString("0 × 0", LabelFont, Brushes.White, 0, 0);
+
+        // 表情二级栏用的彩色 emoji：Direct2D 首次初始化较慢，提前渲染并缓存（snapkit M3c）。
+        foreach (var emoji in AnnotationSession.EmojiPalette)
+        {
+            ToolbarPainter.EmojiImage(emoji, 20);
+        }
     }
 
     /// <summary>同步等待结果。仅在非 UI 线程调用。</summary>
@@ -503,7 +509,7 @@ public sealed class SelectionOverlay : IDisposable
                 AnnotationSession.MosaicBlockSize * state.FrameScale));
 
             using var pixelated = render(crop, new[] { whole });
-            var bitmap = ToBitmap(pixelated);
+            var bitmap = ToolbarPainter.ToBitmap(pixelated);
             var brush = new TextureBrush(bitmap, System.Drawing.Drawing2D.WrapMode.Clamp);
             if (Math.Abs(state.FrameScale - 1) > 1e-9)
             {
@@ -517,33 +523,6 @@ public sealed class SelectionOverlay : IDisposable
         {
             OverlayTrace.Write($"马赛克预览生成失败：{error.GetType().Name}: {error.Message}");
         }
-    }
-
-    private static Bitmap ToBitmap(Ta.Core.Imaging.RgbaBitmap image)
-    {
-        var bitmap = new Bitmap(image.Width, image.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        var data = bitmap.LockBits(new Rectangle(0, 0, image.Width, image.Height),
-            System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        try
-        {
-            var row = new byte[image.Stride];
-            for (var y = 0; y < image.Height; y++)
-            {
-                Array.Copy(image.Pixels, (long)y * image.Stride, row, 0, image.Stride);
-                for (var i = 0; i < row.Length; i += 4)
-                {
-                    (row[i], row[i + 2]) = (row[i + 2], row[i]); // RGBA → BGRA
-                }
-
-                Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, row.Length);
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-
-        return bitmap;
     }
 
     private void Complete(OverlayOutcome outcome)
@@ -690,9 +669,17 @@ public sealed class SelectionOverlay : IDisposable
                     {
                         state.Annotations.SelectSize(size);
                     }
-                    else if (optionsBar.HitColor(point.x, point.y) is >= 0 and var color)
+                    else if (optionsBar.HitColor(point.x, point.y) is >= 0 and var swatch)
                     {
-                        state.Annotations.SelectColor(color);
+                        // 表情工具的“色块”位置是 emoji 选择。
+                        if (state.Annotations.ActiveTool == AnnotationTool.Emoji)
+                        {
+                            state.Annotations.SelectEmoji(swatch);
+                        }
+                        else
+                        {
+                            state.Annotations.SelectColor(swatch);
+                        }
                     }
 
                     Invalidate(state);
@@ -723,6 +710,19 @@ public sealed class SelectionOverlay : IDisposable
                     {
                         annotations.Select(null);
                         OpenTextInput(state, point.x, point.y);
+                        Invalidate(state);
+                        return IntPtr.Zero;
+                    }
+
+                    // 表情：单击处放一个，自动选中，可接着拖动或按 Delete（snapkit M3c）。
+                    if (annotations.ActiveTool == AnnotationTool.Emoji)
+                    {
+                        if (annotations.AddSticker(localX, localY))
+                        {
+                            model.IsLocked = true;
+                            RefreshAnnotationLayer(state);
+                        }
+
                         Invalidate(state);
                         return IntPtr.Zero;
                     }
@@ -1151,6 +1151,19 @@ public sealed class SelectionOverlay : IDisposable
                     if (state.MosaicPreview is { } texture && mosaic.Points is { } points)
                     {
                         DrawPolyline(g, texture, points, mosaic.LineWidth);
+                    }
+
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Sticker:
+                {
+                    var sticker = draft.Sticker!;
+                    var size = (int)Math.Round(sticker.Size);
+                    if (ToolbarPainter.EmojiImage(sticker.Emoji, size) is { } image)
+                    {
+                        g.DrawImage(image,
+                            (float)(sticker.Center.X - size / 2.0), (float)(sticker.Center.Y - size / 2.0), size, size);
                     }
 
                     break;

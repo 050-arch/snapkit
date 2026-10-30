@@ -72,7 +72,13 @@ internal sealed class OverlayState
                 return null;
             }
 
-            var colors = tool == AnnotationTool.Mosaic ? 0 : AnnotationSession.Palette.Count;
+            // 马赛克只有粗细；表情的“色块”位置放 emoji 选择；其余工具放调色板。
+            var colors = tool switch
+            {
+                AnnotationTool.Mosaic => 0,
+                AnnotationTool.Emoji => AnnotationSession.EmojiPalette.Count,
+                _ => AnnotationSession.Palette.Count,
+            };
             return OptionsBarLayout.Compute(toolbar, toolbar.Buttons[index], colors, ScreenWidth, ScreenHeight);
         }
     }

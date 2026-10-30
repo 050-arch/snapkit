@@ -72,6 +72,23 @@ M0–M2 的测速都是只编 `Ta.Shell` 项目，拿到的是 Release 版，数
 - 双击已有文字重新编辑（目前需要删掉重打）。
 - 拉伸已画的矩形/椭圆（目前只能移动）。
 
-## M3c（下一步）
+## M3c 表情贴纸（2026-10-30）
 
-- **表情/贴纸**：彩色 emoji 只能用 Direct2D / DirectWrite 的彩色字体渲染（GDI+ 和 Ta 渲染器只能画单色轮廓），标注数据模型也没有“图片贴纸”类型，需要扩展模型和渲染器。
+- 工具栏新增“表情”。二级栏：三档尺寸（32 / 48 / 72 px）+ 8 个彩色 emoji（😀 😂 😍 😭 👍 ❤️ ✅ ❌）。
+- 在选区内单击放置，自动选中，可拖动、Delete 删除、撤销，与其他标注一致。
+- **彩色渲染**：`Ta.Platform.Drawing.EmojiRasterizer` 直接走 COM 调 Direct2D + DirectWrite（不引入第三方包）：
+  软件 DC 渲染目标、BGRA 预乘 alpha、`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`，字体 Segoe UI Emoji。结果按 (emoji, 尺寸) 缓存；失败时返回 null，渲染器跳过而不是崩溃。
+- **数据模型**：新增 `AnnotationOperationType.Sticker`（`AnnotationStickerOperation`：id、center、emoji、size），JSON 类型名 `sticker`，含校验。**这是 snapkit 扩展，Mac 版 Ta 不认识**；枚举值放在最后，不改变上游各类型的值。
+- **渲染器**：`TaAgentAnnotationRenderer` 新增 `DrawSticker`，按 alpha 做 source-over 混合，透明部分露出底图，越界部分裁掉。覆盖层预览和最终输出仍然同一个渲染器。
+- 表情二级栏的 emoji 图在启动预热时提前渲染（Direct2D 首次初始化较慢）。
+
+### 已验证 / 未验证
+
+- 单测新增 13 个：光栅化（彩色——黄色像素占比、背景透明、中心不透明；缓存；非法参数）、渲染器（中心放置与影响范围、彩色且与底图混合、越界、JSON 往返与校验、空 emoji 校验失败）、会话（单击放置与选中、命中/拖动/撤销、缩放）。共 1330 个测试通过。
+- 端到端：脚本选表情工具 → 选 👍、大号 → 放置并拖动 → 换 😀 再放一个 → 钉图。截屏核对：两个彩色 emoji 都在、👍 在拖动后的位置；覆盖层关闭；剪贴板未改动。
+- 渲染工具栏与 emoji 二级栏图片人工核对。
+- **未验证**：缩放屏上的贴纸位置与清晰度；Windows 10（Segoe UI Emoji 版本较旧，图案风格会不同，但彩色渲染机制相同）。
+
+### 暂不支持
+
+- 自定义贴纸图片、更多 emoji（目前 8 个固定）。

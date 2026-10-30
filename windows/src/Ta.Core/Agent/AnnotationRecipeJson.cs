@@ -139,6 +139,13 @@ public static class AnnotationRecipeJson
                     .Select(item => item.GetString() ?? "")
                     .ToArray())),
 
+            // snapkit 扩展：表情贴纸。
+            "sticker" => AnnotationOperation.CreateSticker(new AnnotationStickerOperation(
+                RequireString(element, "id"),
+                ReadPoint(Require(element, "center")),
+                RequireString(element, "emoji"),
+                ReadDouble(element, "size", 48))),
+
             _ => throw new AnnotationRecipeValidationError($"未知的 operation 类型：{type}。"),
         };
     }
@@ -340,6 +347,17 @@ public static class AnnotationRecipeJson
 
                 writer.WriteEndArray();
                 break;
+
+            case AnnotationOperationType.Sticker:
+            {
+                var sticker = operation.Sticker!;
+                writer.WriteString("type", "sticker");
+                writer.WriteString("id", sticker.Id);
+                WritePoint(writer, "center", sticker.Center);
+                writer.WriteString("emoji", sticker.Emoji);
+                writer.WriteNumber("size", sticker.Size);
+                break;
+            }
         }
 
         writer.WriteEndObject();

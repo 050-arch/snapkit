@@ -32,7 +32,13 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
     /// <inheritdoc cref="MinimumEncodedWidth"/>
     public const int MinimumEncodedHeight = 96;
 
+    /// <summary>音轨声道数（立体声）。</summary>
+    public const int AudioChannels = 2;
+
     private readonly BlockingCollection<Frame> _frames = new(MaxQueuedFrames);
+
+    // 音频块很小（40 ms ≈ 7.5 KB），不设上限也不丢：丢声音比丢画面明显得多。
+    private readonly BlockingCollection<AudioChunk> _audio = new();
     private readonly int _frameBytes;
     private readonly int _encodedBytes;
     private IRandomAccessStream? _stream;
@@ -75,7 +81,11 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
     /// <summary>
     /// 创建 MP4 文件并启动编码。尺寸必须是偶数（H.264 4:2:0 要求），见 <see cref="RecordingRegion.EvenSize"/>。
     /// </summary>
-    public static async Task<Mp4FrameWriter> CreateAsync(string path, int width, int height, int frameRate)
+    /// <param name="audioSampleRate">
+    /// 大于 0 时加一条 AAC 音轨，输入为该采样率的 16 位立体声 PCM（<see cref="WriteAudio"/>）。
+    /// </param>
+    public static async Task<Mp4FrameWriter> CreateAsync(
+        string path, int width, int height, int frameRate, int audioSampleRate = 0)
     {
         if (width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0)
         {
@@ -83,11 +93,14 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
         }
 
         var writer = new Mp4FrameWriter(width, height, frameRate);
-        await writer.StartAsync(path).ConfigureAwait(false);
+        await writer.StartAsync(path, audioSampleRate).ConfigureAwait(false);
         return writer;
     }
 
-    private async Task StartAsync(string path)
+    /// <summary>音轨采样率；0 表示没有音轨。</summary>
+    public int AudioSampleRate { get; private set; }
+
+    private async Task StartAsync(string path, int audioSampleRate)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
@@ -95,17 +108,30 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
             MediaEncodingSubtypes.Bgra8, (uint)EncodedWidth, (uint)EncodedHeight);
         input.FrameRate.Numerator = (uint)FrameRate;
         input.FrameRate.Denominator = 1;
+        var videoDescriptor = new VideoStreamDescriptor(input);
 
-        var source = new MediaStreamSource(new VideoStreamDescriptor(input))
+        MediaStreamSource source;
+        if (audioSampleRate > 0)
         {
-            BufferTime = TimeSpan.Zero,
-            CanSeek = false,
-        };
+            // 16 位立体声 PCM 输入，编成 AAC 128 kbps。
+            AudioSampleRate = audioSampleRate;
+            var audioInput = AudioEncodingProperties.CreatePcm((uint)audioSampleRate, AudioChannels, 16);
+            source = new MediaStreamSource(videoDescriptor, new AudioStreamDescriptor(audioInput));
+        }
+        else
+        {
+            source = new MediaStreamSource(videoDescriptor);
+        }
+
+        source.BufferTime = TimeSpan.Zero;
+        source.CanSeek = false;
         source.Starting += (_, e) => e.Request.SetActualStartPosition(TimeSpan.Zero);
         source.SampleRequested += OnSampleRequested;
 
         var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
-        profile.Audio = null;
+        profile.Audio = audioSampleRate > 0
+            ? AudioEncodingProperties.CreateAac((uint)audioSampleRate, AudioChannels, 128_000)
+            : null;
         profile.Video.Width = (uint)EncodedWidth;
         profile.Video.Height = (uint)EncodedHeight;
         profile.Video.FrameRate.Numerator = (uint)FrameRate;
@@ -203,11 +229,28 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
         return true;
     }
 
+    /// <summary>推入一段 16 位立体声 PCM。时间戳 = 这段的第一个采样在录制时间轴上的位置。</summary>
+    public void WriteAudio(ReadOnlySpan<byte> pcm, TimeSpan timestamp)
+    {
+        if (AudioSampleRate == 0 || pcm.IsEmpty || _audio.IsAddingCompleted)
+        {
+            return;
+        }
+
+        _audio.TryAdd(new AudioChunk(pcm.ToArray(), timestamp));
+    }
+
     private void OnSampleRequested(MediaStreamSource sender, MediaStreamSourceSampleRequestedEventArgs args)
     {
         // 等帧可能要很久（用户在录），不能阻塞 Media Foundation 的线程：取延期，到线程池上等。
         var request = args.Request;
         var deferral = request.GetDeferral();
+        if (request.StreamDescriptor is AudioStreamDescriptor)
+        {
+            _ = Task.Run(() => ServeAudio(request, deferral));
+            return;
+        }
+
         _ = Task.Run(() =>
         {
             try
@@ -238,10 +281,37 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
         });
     }
 
+    private void ServeAudio(MediaStreamSourceSampleRequest request, MediaStreamSourceSampleRequestDeferral deferral)
+    {
+        try
+        {
+            if (_audio.TryTake(out var chunk, Timeout.Infinite))
+            {
+                var sample = MediaStreamSample.CreateFromBuffer(chunk.Pcm.AsBuffer(), chunk.Timestamp);
+                sample.Duration = TimeSpan.FromTicks(
+                    chunk.Pcm.Length / (AudioChannels * 2) * TimeSpan.TicksPerSecond / AudioSampleRate);
+                request.Sample = sample;
+            }
+            else
+            {
+                request.Sample = null;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            request.Sample = null;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+    }
+
     /// <summary>结束输入并等编码器写完文件。</summary>
     public async Task CompleteAsync()
     {
         _frames.CompleteAdding();
+        _audio.CompleteAdding();
         if (_transcode is { } transcode)
         {
             await transcode.ConfigureAwait(false);
@@ -267,7 +337,10 @@ public sealed class Mp4FrameWriter : IAsyncDisposable
         }
 
         _frames.Dispose();
+        _audio.Dispose();
     }
 
     private readonly record struct Frame(byte[] Pixels, TimeSpan Timestamp);
+
+    private readonly record struct AudioChunk(byte[] Pcm, TimeSpan Timestamp);
 }

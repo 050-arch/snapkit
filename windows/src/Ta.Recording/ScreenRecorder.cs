@@ -14,16 +14,22 @@ public sealed record RecordingOptions
 
     /// <summary>是否把鼠标指针录进画面。</summary>
     public bool ShowCursor { get; init; } = true;
+
+    /// <summary>是否录电脑正在播放的声音（WASAPI 回环）。打不开播放设备时只录画面。</summary>
+    public bool CaptureSystemAudio { get; init; } = true;
 }
 
 /// <summary>一次录屏的结果。</summary>
+/// <param name="AudioNote">没录到声音的原因（关闭了声音、没有播放设备…）；录了声音时为 null。</param>
 public sealed record RecordingResult(
     string Path,
     TimeSpan Duration,
     int Width,
     int Height,
     int Frames,
-    int DroppedFrames);
+    int DroppedFrames,
+    bool HasAudio = false,
+    string? AudioNote = null);
 
 /// <summary>
 /// 录屏引擎（snapkit V2）：专用线程按帧率抓取屏幕区域，交给 <see cref="Mp4FrameWriter"/> 编码。
@@ -118,6 +124,8 @@ public sealed class ScreenRecorder
         timeBeginPeriod(1);
         Mp4FrameWriter? writer = null;
         ScreenRegionGrabber? grabber = null;
+        SystemAudioCapture? audio = null;
+        Thread? audioThread = null;
         var started = false;
 
         try
@@ -127,19 +135,42 @@ public sealed class ScreenRecorder
             Region = RecordingRegion.ToPhysicalPixels(_selection, monitorRect)
                 ?? throw new InvalidOperationException($"录屏区域太小（至少 {RecordingRegion.MinimumSide}×{RecordingRegion.MinimumSide} 像素）。");
 
-            grabber = new ScreenRegionGrabber(Region);
-            writer = Mp4FrameWriter.CreateAsync(_options.OutputPath, Region.Width, Region.Height, _options.FrameRate)
-                .GetAwaiter().GetResult();
+            string? audioNote = "未开启声音";
+            if (_options.CaptureSystemAudio)
+            {
+                audio = SystemAudioCapture.TryCreate(out audioNote);
+            }
 
+            grabber = new ScreenRegionGrabber(Region);
+            writer = CreateWriter(audio);
+            if (audio is not null && writer.AudioSampleRate == 0)
+            {
+                // 带音轨的编码器起不来：退回只录画面，不让整个录屏失败。
+                audio.Dispose();
+                audio = null;
+                audioNote = "系统音频编码器不可用";
+            }
+
+            audio?.Start();
             Clock.Start();
             started = true;
             _started.TrySetResult();
 
+            if (audio is not null)
+            {
+                var activeAudio = audio;
+                var activeWriter = writer;
+                audioThread = new Thread(() => AudioLoop(activeAudio, activeWriter)) { IsBackground = true, Name = "snapkit 录屏声音" };
+                audioThread.Start();
+            }
+
             CaptureLoop(grabber, writer);
+            audioThread?.Join();
 
             writer.CompleteAsync().GetAwaiter().GetResult();
             _finished.TrySetResult(new RecordingResult(
-                _options.OutputPath, Clock.Elapsed, Region.Width, Region.Height, writer.WrittenFrames, writer.DroppedFrames));
+                _options.OutputPath, Clock.Elapsed, Region.Width, Region.Height, writer.WrittenFrames, writer.DroppedFrames,
+                HasAudio: audio is not null, AudioNote: audio is null ? audioNote : null));
         }
         catch (Exception error)
         {
@@ -156,6 +187,9 @@ public sealed class ScreenRecorder
         }
         finally
         {
+            _stopRequested = true;
+            audioThread?.Join();
+            audio?.Dispose();
             grabber?.Dispose();
             if (writer is not null)
             {
@@ -167,6 +201,53 @@ public sealed class ScreenRecorder
             {
                 SetThreadDpiAwarenessContext(previousDpi);
             }
+        }
+    }
+
+    private Mp4FrameWriter CreateWriter(SystemAudioCapture? audio)
+    {
+        if (audio is not null)
+        {
+            try
+            {
+                return Mp4FrameWriter.CreateAsync(
+                        _options.OutputPath, Region.Width, Region.Height, _options.FrameRate, audio.SampleRate)
+                    .GetAwaiter().GetResult();
+            }
+            catch (InvalidOperationException)
+            {
+                // 落到下面只录画面。
+            }
+        }
+
+        return Mp4FrameWriter.CreateAsync(_options.OutputPath, Region.Width, Region.Height, _options.FrameRate)
+            .GetAwaiter().GetResult();
+    }
+
+    /// <summary>每 10 ms 取一次回环数据，按录制时钟整理成连续音轨交给编码器。</summary>
+    private void AudioLoop(SystemAudioCapture audio, Mp4FrameWriter writer)
+    {
+        var track = new AudioTrackBuilder(
+            audio.SampleRate,
+            SystemAudioCapture.BytesPerFrame,
+            (pcm, length, timestamp) => writer.WriteAudio(pcm.AsSpan(0, length), timestamp));
+
+        try
+        {
+            while (!_stopRequested)
+            {
+                var paused = Clock.IsPaused;
+                audio.Drain(pcm => track.Accept(pcm, paused));
+                track.Pump(Clock.Elapsed);
+                Thread.Sleep(10);
+            }
+
+            audio.Drain(pcm => track.Accept(pcm, Clock.IsPaused));
+            track.Pump(Clock.Elapsed, final: true);
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            // 播放设备被拔掉等：声音停在这里，画面继续录完。
         }
     }
 

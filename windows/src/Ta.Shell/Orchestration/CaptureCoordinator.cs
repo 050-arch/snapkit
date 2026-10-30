@@ -617,7 +617,8 @@ public sealed class CaptureCoordinator
             copied = false;
         }
 
-        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {Path.GetFileName(path)}"
+        var sound = outcome.HasAudio ? "含电脑声音" : $"无声音（{outcome.AudioNote ?? "未录到"}）";
+        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {sound} · {Path.GetFileName(path)}"
                      + (copied ? " · 已复制，可直接粘贴" : "");
         Show(ResultBarKind.Success, "录屏已保存", detail, autoHide: true);
         return CaptureOutcome.Completed("录屏已保存");

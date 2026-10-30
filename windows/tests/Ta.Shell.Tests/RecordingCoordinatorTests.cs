@@ -65,7 +65,19 @@ public sealed class RecordingCoordinatorTests
         var (state, _) = _resultBar.Shown[^1];
         Assert.Equal(ResultBarKind.Success, state.Kind);
         Assert.Equal("录屏已保存", state.Title);
-        Assert.Contains("1280 × 720 · 01:15 · demo.mp4", state.Detail);
+        Assert.Contains("1280 × 720 · 01:15 · 含电脑声音 · demo.mp4", state.Detail);
+    }
+
+    [Fact]
+    public async Task 没录到声音时如实说明原因()
+    {
+        _recording.NextOutcome = ScreenRecordingOutcome.Completed(
+            @"C:\Videos\snapkit\mute.mp4", TimeSpan.FromSeconds(5), 640, 360, hasAudio: false, audioNote: "没有可用的播放设备");
+        _overlay.EnqueueSelection(new RectD(0, 0, 300, 300), CaptureQuickAction.Record);
+
+        await _coordinator.StartAsync(CaptureMode.Interactive);
+
+        Assert.Contains("无声音（没有可用的播放设备）", _resultBar.Shown[^1].State.Detail);
     }
 
     [Fact]

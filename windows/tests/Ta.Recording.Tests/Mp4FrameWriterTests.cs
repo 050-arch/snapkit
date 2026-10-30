@@ -58,6 +58,49 @@ public sealed class Mp4FrameWriterTests : IDisposable
     }
 
     [Fact]
+    public async Task 带音轨编码_视频里有一条AAC音轨()
+    {
+        const int rate = 48000;
+        var path = Path.Combine(_dir, "with-audio.mp4");
+
+        await using (var writer = await Mp4FrameWriter.CreateAsync(path, 320, 240, 30, rate))
+        {
+            Assert.Equal(rate, writer.AudioSampleRate);
+            var frame = TwoBandFrame(320, 240);
+
+            // 440 Hz 正弦，40 ms 一块，共 1.5 秒。
+            var chunkFrames = rate / 25;
+            var pcm = new byte[chunkFrames * 4];
+            for (var chunk = 0; chunk < 37; chunk++)
+            {
+                for (var i = 0; i < chunkFrames; i++)
+                {
+                    var t = (chunk * chunkFrames + i) / (double)rate;
+                    var s = (short)(Math.Sin(2 * Math.PI * 440 * t) * 8000);
+                    pcm[i * 4] = pcm[i * 4 + 2] = (byte)s;
+                    pcm[i * 4 + 1] = pcm[i * 4 + 3] = (byte)(s >> 8);
+                }
+
+                writer.WriteAudio(pcm, TimeSpan.FromTicks(chunk * chunkFrames * TimeSpan.TicksPerSecond / rate));
+            }
+
+            for (var i = 0; i < 45; i++)
+            {
+                while (!writer.Write(frame, TimeSpan.FromSeconds(i / 30.0)))
+                {
+                    await Task.Delay(5);
+                }
+            }
+
+            await writer.CompleteAsync();
+        }
+
+        var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(path));
+        Assert.Single(clip.EmbeddedAudioTracks);
+        Assert.InRange(clip.OriginalDuration.TotalSeconds, 1.4, 1.6);
+    }
+
+    [Fact]
     public async Task 奇数尺寸被拒绝()
     {
         await Assert.ThrowsAsync<ArgumentException>(() =>

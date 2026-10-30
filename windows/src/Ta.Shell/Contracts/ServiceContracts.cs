@@ -424,7 +424,9 @@ public interface ILongCaptureSession
 /// <summary>录屏会话结果。</summary>
 public sealed record ScreenRecordingOutcome
 {
-    private ScreenRecordingOutcome(bool wasCancelled, string? failureMessage, string? path, TimeSpan duration, int width, int height)
+    private ScreenRecordingOutcome(
+        bool wasCancelled, string? failureMessage, string? path, TimeSpan duration, int width, int height,
+        bool hasAudio = false, string? audioNote = null)
     {
         WasCancelled = wasCancelled;
         FailureMessage = failureMessage;
@@ -432,6 +434,8 @@ public sealed record ScreenRecordingOutcome
         Duration = duration;
         Width = width;
         Height = height;
+        HasAudio = hasAudio;
+        AudioNote = audioNote;
     }
 
     public static ScreenRecordingOutcome Cancelled() => new(true, null, null, TimeSpan.Zero, 0, 0);
@@ -439,8 +443,15 @@ public sealed record ScreenRecordingOutcome
     public static ScreenRecordingOutcome Failed(string message) =>
         new(false, message ?? "录屏失败", null, TimeSpan.Zero, 0, 0);
 
-    public static ScreenRecordingOutcome Completed(string path, TimeSpan duration, int width, int height) =>
-        new(false, null, path, duration, width, height);
+    public static ScreenRecordingOutcome Completed(
+        string path, TimeSpan duration, int width, int height, bool hasAudio = false, string? audioNote = null) =>
+        new(false, null, path, duration, width, height, hasAudio, audioNote);
+
+    /// <summary>视频里是否录了电脑声音。</summary>
+    public bool HasAudio { get; }
+
+    /// <summary>没录到声音的原因；录了声音时为 null。</summary>
+    public string? AudioNote { get; }
 
     public bool WasCancelled { get; }
     public string? FailureMessage { get; }

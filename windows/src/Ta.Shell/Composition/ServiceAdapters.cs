@@ -226,13 +226,15 @@ public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
 
         var outcome = await _session.RunAsync(selection, options, cancellationToken).ConfigureAwait(false);
         Program.Log($"[record] 结束：取消={outcome.WasCancelled} 失败={outcome.FailureMessage ?? "-"} "
-                    + $"帧={outcome.Result?.Frames} 丢帧={outcome.Result?.DroppedFrames}");
+                    + $"帧={outcome.Result?.Frames} 丢帧={outcome.Result?.DroppedFrames} "
+                    + $"声音={outcome.Result?.HasAudio} {outcome.Result?.AudioNote}");
 
         return outcome switch
         {
             { WasCancelled: true } => ScreenRecordingOutcome.Cancelled(),
             { FailureMessage: { } message } => ScreenRecordingOutcome.Failed(message),
-            { Result: { } result } => ScreenRecordingOutcome.Completed(result.Path, result.Duration, result.Width, result.Height),
+            { Result: { } result } => ScreenRecordingOutcome.Completed(
+                result.Path, result.Duration, result.Width, result.Height, result.HasAudio, result.AudioNote),
             _ => ScreenRecordingOutcome.Failed("录屏没有生成视频"),
         };
     }

@@ -52,6 +52,54 @@ public sealed class ScreenRecorderRealMachineTests : IDisposable
     }
 
     [Fact]
+    public async Task 默认录系统声音_视频带音轨()
+    {
+        var selection = new CaptureSelection
+        {
+            GlobalRect = new RectD(0, 0, 320, 200),
+            ScreenFrame = PrimaryLogicalFrame(),
+        };
+
+        var recorder = await ScreenRecorder.StartAsync(selection, new RecordingOptions { OutputPath = _path });
+        await Task.Delay(1200);
+        var result = await recorder.StopAsync();
+
+        // 没有播放设备的机器（服务器、远程桌面）只录画面，并说明原因。
+        if (!result.HasAudio)
+        {
+            Assert.False(string.IsNullOrEmpty(result.AudioNote));
+            return;
+        }
+
+        Assert.Null(result.AudioNote);
+        var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
+        Assert.Single(clip.EmbeddedAudioTracks);
+
+        // 没在放声音时整条音轨是静音，长度仍与画面一致。
+        Assert.InRange(clip.OriginalDuration.TotalSeconds, 1.0, 1.6);
+    }
+
+    [Fact]
+    public async Task 关闭声音时只录画面()
+    {
+        var selection = new CaptureSelection
+        {
+            GlobalRect = new RectD(0, 0, 320, 200),
+            ScreenFrame = PrimaryLogicalFrame(),
+        };
+
+        var recorder = await ScreenRecorder.StartAsync(
+            selection, new RecordingOptions { OutputPath = _path, CaptureSystemAudio = false });
+        await Task.Delay(500);
+        var result = await recorder.StopAsync();
+
+        Assert.False(result.HasAudio);
+        Assert.Equal("未开启声音", result.AudioNote);
+        var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
+        Assert.Empty(clip.EmbeddedAudioTracks);
+    }
+
+    [Fact]
     public async Task 取消录制会删除文件()
     {
         var selection = new CaptureSelection

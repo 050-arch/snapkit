@@ -82,6 +82,12 @@ public sealed class OverlayOptions
     public Ta.Core.Imaging.RgbaBitmap? FrozenFrame { get; init; }
 
     /// <summary>
+    /// 窗口吸附目标（屏幕坐标，Z 序从上到下）。用 Task 是因为枚举窗口要逐个查进程信息，
+    /// 放在后台与整屏冻结并行，不拖慢唤起；覆盖层在结果到达后才启用吸附（snapkit M2）。
+    /// </summary>
+    public Task<IReadOnlyList<PixelRect>>? SnapTargets { get; init; }
+
+    /// <summary>
     /// 操作栏按钮（标签, 动作索引）。ShowsActionToolbar 为 true 且此表非空时：
     /// 拖选完成不立即结束，而是在选区下方浮出操作栏等待点选。
     /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举。

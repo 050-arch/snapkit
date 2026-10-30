@@ -89,6 +89,9 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             // snapkit M1：在冻结帧上框选（对标微信），而不是盖在实时桌面上。
             FrozenFrame = request.FrozenDisplayImage,
 
+            // snapkit M2：悬停吸附窗口、单击选中整窗。
+            SnapTargets = Task.Run(EnumerateSnapTargets),
+
             // 操作栏动作表：标签顺序对应 Mac 版工具栏（CopyToolbarView）。
             // 动作索引 = CaptureQuickAction 枚举值，完成时原样回传由下方映射。
             ToolbarActions = request.ShowsActionToolbar
@@ -143,6 +146,25 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             + $"映射={selectedAction?.ToString() ?? "null"}");
 
         return SelectionResult.Selected(outcome.Selection, selectedAction, trigger);
+    }
+
+    /// <summary>
+    /// 吸附目标：所有可见的普通顶层窗口（屏幕坐标，Z 序从上到下）。
+    ///
+    /// 与上游 Mac 版的差异：Mac 只吸附前台应用的窗口；微信截图吸附鼠标下的任意窗口，
+    /// 这里按微信来 —— 前台进程传 null，<see cref="Ta.Capture.Win32.WindowSnapSnapshotPolicy"/>
+    /// 即放行全部。排除本进程自己的窗口（托盘弹层、结果条等）。
+    /// </summary>
+    private static IReadOnlyList<PixelRect> EnumerateSnapTargets()
+    {
+        var self = Environment.ProcessId;
+        return Ta.Capture.Win32.WindowEnumerator.Enumerate()
+            .Where(w => w.ProcessId != self
+                        && Ta.Capture.Win32.WindowSnapTargetFilter.PassesFilters(w, frontmostProcessId: null))
+            .Select(w => new PixelRect(
+                (int)Math.Round(w.Frame.MinX), (int)Math.Round(w.Frame.MinY),
+                (int)Math.Round(w.Frame.MinX + w.Frame.Width), (int)Math.Round(w.Frame.MinY + w.Frame.Height)))
+            .ToList();
     }
 
     public void Dismiss()

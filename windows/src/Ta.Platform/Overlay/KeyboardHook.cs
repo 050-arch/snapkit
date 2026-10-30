@@ -35,6 +35,17 @@ public sealed class KeyboardHook : IDisposable
     /// <summary>观察到的虚拟键码。</summary>
     public event Action<int>? KeyPressed;
 
+    /// <summary>
+    /// 按键过滤（snapkit M2）：返回 true 表示覆盖层处理了这个键，**不再传给下层应用**，
+    /// 对应的抬起也一并吞掉。
+    ///
+    /// 上游只观察不拦截：覆盖层里按 Enter 确认，Enter 同时会落到下面的聊天窗口里，
+    /// 可能直接把消息发出去。过滤器在安装钩子的线程上同步调用，必须很快返回。
+    /// </summary>
+    public Func<int, bool>? Filter { get; set; }
+
+    private readonly HashSet<int> _swallowed = new();
+
     /// <summary>Esc（对应 Mac keyCode == 53）。</summary>
     public const int VkEscape = 0x1B;
 
@@ -55,10 +66,25 @@ public sealed class KeyboardHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode == Native.HC_ACTION && (uint)wParam.ToInt64() == Native.WM_KEYDOWN)
+        if (nCode == Native.HC_ACTION)
         {
+            var message = (uint)wParam.ToInt64();
             var data = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-            KeyPressed?.Invoke((int)data.vkCode);
+            var vk = (int)data.vkCode;
+
+            if (message == Native.WM_KEYDOWN)
+            {
+                KeyPressed?.Invoke(vk);
+                if (Filter?.Invoke(vk) == true)
+                {
+                    _swallowed.Add(vk);
+                    return (IntPtr)1;
+                }
+            }
+            else if (message == Native.WM_KEYUP && _swallowed.Remove(vk))
+            {
+                return (IntPtr)1;
+            }
         }
 
         // 必须继续传递钩子链，否则会吞掉整个系统的按键。

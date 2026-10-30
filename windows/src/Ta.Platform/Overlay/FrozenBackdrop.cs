@@ -41,16 +41,66 @@ internal sealed class FrozenBackdrop : IDisposable
     }
 
     /// <summary>合成背景并返回后备缓冲的 DC，调用方可继续在上面绘制。</summary>
-    public IntPtr BeginFrame(Native.RECT? highlight)
+    public IntPtr BeginFrame(PixelRect? highlight)
     {
         Native.BitBlt(_back.Dc, 0, 0, _width, _height, _dim.Dc, 0, 0, Native.SRCCOPY);
 
-        if (highlight is { } r && r.Width > 0 && r.Height > 0)
+        if (highlight is { IsEmpty: false } r)
         {
-            Native.BitBlt(_back.Dc, r.left, r.top, r.Width, r.Height, _bright.Dc, r.left, r.top, Native.SRCCOPY);
+            Native.BitBlt(_back.Dc, r.Left, r.Top, r.Width, r.Height, _bright.Dc, r.Left, r.Top, Native.SRCCOPY);
         }
 
         return _back.Dc;
+    }
+
+    /// <summary>读冻结帧（原亮度）在客户区坐标处的颜色。越界返回 false。</summary>
+    public unsafe bool TryGetPixel(int x, int y, out byte r, out byte g, out byte b)
+    {
+        r = g = b = 0;
+        if (x < 0 || y < 0 || x >= _width || y >= _height)
+        {
+            return false;
+        }
+
+        var p = (byte*)_bright.Bits + ((long)y * _width + x) * 4; // BGRA
+        b = p[0];
+        g = p[1];
+        r = p[2];
+        return true;
+    }
+
+    /// <summary>
+    /// 放大镜：把冻结帧以 (centerX, centerY) 为中心、边长 <paramref name="sourceSize"/> 的区域
+    /// 按最近邻放大画到 <paramref name="target"/>。越界部分用黑色填充。
+    /// </summary>
+    public void DrawZoom(IntPtr hdc, Native.RECT target, int centerX, int centerY, int sourceSize)
+    {
+        var half = sourceSize / 2;
+        var left = centerX - half;
+        var top = centerY - half;
+
+        Native.FillRect(hdc, ref target, Native.GetStockObject(Native.BLACK_BRUSH));
+
+        // 只拷贝与冻结帧相交的部分，按比例映射到目标矩形里对应的位置。
+        var srcLeft = Math.Max(0, left);
+        var srcTop = Math.Max(0, top);
+        var srcRight = Math.Min(_width, left + sourceSize);
+        var srcBottom = Math.Min(_height, top + sourceSize);
+        if (srcRight <= srcLeft || srcBottom <= srcTop)
+        {
+            return;
+        }
+
+        var scaleX = (double)target.Width / sourceSize;
+        var scaleY = (double)target.Height / sourceSize;
+        var destX = target.left + (int)Math.Round((srcLeft - left) * scaleX);
+        var destY = target.top + (int)Math.Round((srcTop - top) * scaleY);
+        var destW = (int)Math.Round((srcRight - srcLeft) * scaleX);
+        var destH = (int)Math.Round((srcBottom - srcTop) * scaleY);
+
+        Native.SetStretchBltMode(hdc, Native.COLORONCOLOR);
+        Native.StretchBlt(hdc, destX, destY, destW, destH,
+            _bright.Dc, srcLeft, srcTop, srcRight - srcLeft, srcBottom - srcTop, Native.SRCCOPY);
     }
 
     /// <summary>把后备缓冲整体拷到窗口。</summary>

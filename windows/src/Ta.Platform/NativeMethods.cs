@@ -51,9 +51,11 @@ internal static class Native
     public const uint WM_ERASEBKGND = 0x0014;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_KEYDOWN = 0x0100;
+    public const uint WM_KEYUP = 0x0101;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_QUIT = 0x0012;
     public const uint QS_ALLINPUT = 0x04FF;
@@ -65,11 +67,21 @@ internal static class Native
     public const uint WM_APP_CANCEL = WM_APP + 1;
     public const uint WM_APP_ENTER = WM_APP + 2;
 
+    // snapkit M2：钩子线程 → 窗口线程的按键（wParam = 虚拟键码），以及吸附目标就绪通知。
+    public const uint WM_APP_KEY = WM_APP + 3;
+    public const uint WM_APP_SNAP = WM_APP + 4;
+
     // RegisterClassEx 的"类已存在"错误码 —— 复用静态类名时属预期。
     public const int ERROR_CLASS_ALREADY_EXISTS = 1410;
 
     // ── 光标与视觉常量（对齐 Mac 版 SelectionOverlayView.swift）────
     public const nint IDC_CROSS = 32515;
+    public const nint IDC_ARROW = 32512;
+    public const nint IDC_SIZENWSE = 32642;
+    public const nint IDC_SIZENESW = 32643;
+    public const nint IDC_SIZEWE = 32644;
+    public const nint IDC_SIZENS = 32645;
+    public const nint IDC_SIZEALL = 32646;
     public const uint AccentColorRef = 0x00FF8000;     // COLORREF = 0x00BBGGRR → #0080FF
     public const int MinSelectionSize = 4;             // Mac: 最小选区 4×4 pt
     public const int DragThreshold = 3;                // Mac: 拖拽阈值 3 pt
@@ -383,4 +395,71 @@ internal static class Native
 
     [DllImport(Gdi32)]
     public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+    public const int COLORONCOLOR = 3;
+
+    // ── 剪贴板（snapkit M2：按 C 复制取色值）──────────────────────
+    public const uint CF_UNICODETEXT = 13;
+    public const uint GMEM_MOVEABLE = 0x0002;
+
+    [DllImport(User32, SetLastError = true)]
+    public static extern bool OpenClipboard(IntPtr owner);
+
+    [DllImport(User32)]
+    public static extern bool EmptyClipboard();
+
+    [DllImport(User32)]
+    public static extern IntPtr SetClipboardData(uint format, IntPtr data);
+
+    [DllImport(User32)]
+    public static extern bool CloseClipboard();
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalLock(IntPtr memory);
+
+    [DllImport(Kernel32)]
+    public static extern bool GlobalUnlock(IntPtr memory);
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalFree(IntPtr memory);
+
+    /// <summary>把文本放进剪贴板。失败返回 false，不抛异常。</summary>
+    public static bool SetClipboardText(IntPtr owner, string text)
+    {
+        if (!OpenClipboard(owner))
+        {
+            return false;
+        }
+
+        try
+        {
+            EmptyClipboard();
+            var bytes = (text.Length + 1) * 2;
+            var memory = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes);
+            if (memory == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            var target = GlobalLock(memory);
+            Marshal.Copy(text.ToCharArray(), 0, target, text.Length);
+            Marshal.WriteInt16(target, text.Length * 2, 0);
+            GlobalUnlock(memory);
+
+            if (SetClipboardData(CF_UNICODETEXT, memory) == IntPtr.Zero)
+            {
+                GlobalFree(memory);
+                return false;
+            }
+
+            return true;
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
 }

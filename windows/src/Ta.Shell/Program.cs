@@ -368,7 +368,7 @@ internal static class Program
             }
         };
 
-        tray.Install($"拓 Ta · {app.StatusText}");
+        tray.Install($"{TaPalette.BrandName} · {app.StatusText}");
         Log("托盘图标已安装（Shell_NotifyIcon / NIM_ADD）。");
 
         // ── 启动流程 ─────────────────────────────────────────────────────────

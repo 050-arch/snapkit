@@ -31,9 +31,9 @@ public sealed class TaPaletteTests
     public void ElevatedPaper_IsExactDocumentValue()
         => Assert.Equal(Expected("#FFFDF8"), TaPalette.ElevatedPaper);
 
-    /// <summary>cinnabar（品牌主色）必须精确等于 #D6402F。</summary>
+    /// <summary>品牌主色必须精确等于 snapkit 蓝 #006EE6（snapkit M6；上游为朱砂 #D6402F）。</summary>
     [Fact]
-    public void Cinnabar_IsExactDocumentValue() => Assert.Equal(Expected("#D6402F"), TaPalette.Cinnabar);
+    public void Cinnabar_IsExactDocumentValue() => Assert.Equal(Expected("#006EE6"), TaPalette.Cinnabar);
 
     /// <summary>mutedInk 必须精确等于 #68645E。</summary>
     [Fact]
@@ -59,13 +59,13 @@ public sealed class TaPaletteTests
         Assert.Equal(Expected("#E3E0D8"), flattened);
     }
 
-    /// <summary>品牌名与 tagline 必须逐字一致（参考文档 §12.1）。</summary>
+    /// <summary>品牌名与 tagline 必须逐字一致（snapkit M6）。</summary>
     [Fact]
     public void BrandStrings_AreExact()
     {
-        Assert.Equal("拓", TaBrand.Name);
-        Assert.Equal("Ta", TaBrand.EnglishName);
-        Assert.Equal("把屏幕上的信息，拓下来。", TaBrand.Tagline);
+        Assert.Equal("snapkit", TaBrand.Name);
+        Assert.Equal("snapkit", TaBrand.EnglishName);
+        Assert.Equal("一键截图，信息到手。", TaBrand.Tagline);
         Assert.Equal("截图、识别、翻译与标注，一步完成", TaBrand.ProductDescription);
     }
 

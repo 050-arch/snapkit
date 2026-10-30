@@ -11,17 +11,21 @@ using Ta.Shell.UI;
 /// </summary>
 public static class SettingsAppLauncher
 {
-    /// <summary>尝试定位 Ta.Settings 可执行文件；找不到返回 null。</summary>
+    /// <summary>设置窗可执行文件名（snapkit M6：上游为 Ta.Settings.exe）。</summary>
+    public const string ExecutableName = "snapkit.Settings.exe";
+
+    /// <summary>尝试定位设置窗可执行文件；找不到返回 null。</summary>
     public static string? ResolveExecutable()
     {
         // 1) 发布形态：全部可执行文件并排。
-        var sideBySide = Path.Combine(AppContext.BaseDirectory, "Ta.Settings.exe");
+        var sideBySide = Path.Combine(AppContext.BaseDirectory, ExecutableName);
         if (File.Exists(sideBySide))
         {
             return sideBySide;
         }
 
         // 2) 开发形态：从 Shell 的 bin 目录向上找到仓库根，再进 Ta.Settings 的输出目录。
+        //    （上游这里写的 net8.0-windows 与实际 TFM 目录不符，开发形态从未命中过。）
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
         {
@@ -29,7 +33,7 @@ public static class SettingsAppLauncher
             {
                 var candidate = Path.Combine(
                     directory.FullName, "Ta.Settings", "bin", configuration,
-                    "net8.0-windows", "Ta.Settings.exe");
+                    "net8.0-windows10.0.19041.0", ExecutableName);
                 if (File.Exists(candidate))
                 {
                     return candidate;

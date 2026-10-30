@@ -45,12 +45,22 @@ public interface ITaAppLauncher
 /// </summary>
 public sealed class TaAppLauncher : ITaAppLauncher
 {
-    /// <summary>对应 Mac: TaAppLauncher.defaultApplicationURL = /Applications/拓.app。</summary>
-    public static string DefaultApplicationPath =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "拓",
-            "拓.exe");
+    /// <summary>
+    /// 默认主程序路径。对应 Mac: TaAppLauncher.defaultApplicationURL = /Applications/拓.app。
+    ///
+    /// snapkit M6：优先找与 ta.exe 并排的 snapkit.exe（免安装 ZIP 的布局），
+    /// 否则 %ProgramFiles%\snapkit\snapkit.exe。上游的 %ProgramFiles%\拓\拓.exe 没有任何构建会产出。
+    /// </summary>
+    public static string DefaultApplicationPath
+    {
+        get
+        {
+            var sideBySide = Path.Combine(AppContext.BaseDirectory, "snapkit.exe");
+            return File.Exists(sideBySide)
+                ? sideBySide
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "snapkit", "snapkit.exe");
+        }
+    }
 
     /// <summary>启动参数，对应 Mac: TaAppLaunchPlan.arguments = ["--agent-bridge"]。</summary>
     public const string LaunchArgument = "--agent-bridge";
@@ -86,7 +96,7 @@ public sealed class TaAppLauncher : ITaAppLauncher
             // 对应 Mac: "找不到拓 App：\(path)"
             throw new TaAppLauncherException(
                 TaAppLauncherError.AppNotInstalled,
-                $"找不到拓 App：{_applicationPath}");
+                $"找不到 snapkit：{_applicationPath}");
         }
 
         try
@@ -103,7 +113,7 @@ public sealed class TaAppLauncher : ITaAppLauncher
             {
                 throw new TaAppLauncherException(
                     TaAppLauncherError.LaunchFailed,
-                    "无法在后台启动拓：进程未启动。");
+                    "无法在后台启动 snapkit：进程未启动。");
             }
             return Task.CompletedTask;
         }
@@ -116,7 +126,7 @@ public sealed class TaAppLauncher : ITaAppLauncher
             // 对应 Mac: "无法在后台启动拓：\(message)"
             throw new TaAppLauncherException(
                 TaAppLauncherError.LaunchFailed,
-                $"无法在后台启动拓：{exception.Message}");
+                $"无法在后台启动 snapkit：{exception.Message}");
         }
     }
 }

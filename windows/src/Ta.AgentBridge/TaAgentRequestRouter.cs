@@ -29,7 +29,7 @@ public sealed class TaAgentRequestRouter
             return AgentResponseEnvelope.Failure(request.RequestId, new AgentErrorPayload(
                 AgentErrorCode.ProtocolVersionMismatch,
                 $"Bridge 协议版本不兼容：收到 {error.Received}，当前支持 {error.Supported}。",
-                "请升级拓 App 或调用端。"));
+                "请升级 snapkit 或调用端。"));
         }
         catch
         {

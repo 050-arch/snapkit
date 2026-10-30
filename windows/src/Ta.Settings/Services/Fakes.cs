@@ -618,7 +618,7 @@ public static class Fakes
         public bool IsCapturing => false;
 
         /// <inheritdoc />
-        public string StatusText => "准备好了，选择一个操作开始拓取";
+        public string StatusText => "准备好了，选择一个操作开始截图";
 
         /// <inheritdoc />
         public void StartCapture(Dom.CaptureMode mode)

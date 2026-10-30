@@ -308,7 +308,7 @@ public sealed class WelcomeWindow : Window
 
         var texts = TaLayout.V(
             5,
-            TaPrimitives.Text("开始拓取", Brand.TaTypography.Title3, Brand.TaBrushes.Paper, FontWeights.Bold),
+            TaPrimitives.Text("开始截图", Brand.TaTypography.Title3, Brand.TaBrushes.Paper, FontWeights.Bold),
             TaPrimitives.Text(
                 "框选屏幕，再取字、翻译、复制、钉图、标注或美化",
                 Brand.TaTypography.Callout,
@@ -335,7 +335,7 @@ public sealed class WelcomeWindow : Window
         Grid.SetColumn(texts, 1);
         row.Children.Add(texts);
         var badge = TaPrimitives.Capsule(Brand.TaBrushes.Paper20, Brand.TaBrushes.Paper67);
-        badge.Child = TaPrimitives.Text(shortcut.MacParitySymbolicText, Brand.TaTypography.Caption2, Brand.TaBrushes.Paper, FontWeights.Medium);
+        badge.Child = TaPrimitives.Text(shortcut.DisplayText, Brand.TaTypography.Caption2, Brand.TaBrushes.Paper, FontWeights.Medium);
         Grid.SetColumn(badge, 2);
         row.Children.Add(badge);
         cta.Margin = new Thickness(16, 0, 0, 0);
@@ -417,7 +417,7 @@ public sealed class WelcomeWindow : Window
         {
             var badge = TaPrimitives.Capsule(Brand.TaBrushes.Paper82, Brand.TaBrushes.Ink10);
             badge.Child = TaPrimitives.Text(
-                _services.HotKeys.ShortcutFor(shortcutAction).MacParitySymbolicText,
+                _services.HotKeys.ShortcutFor(shortcutAction).DisplayText,
                 Brand.TaTypography.Caption2,
                 Brand.TaBrushes.MutedInk,
                 FontWeights.Medium);

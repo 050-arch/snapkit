@@ -208,7 +208,7 @@ public sealed class CliRunner
         }
         throw new TaBridgeClientException(
             TaBridgeClientError.ConnectionClosed,
-            $"{lastError.Message}（已尝试自动拉起拓，请确认拓 App 已安装并正在运行，或检查 --socket 管道名。）");
+            $"{lastError.Message}（已尝试自动拉起 snapkit，请确认 snapkit 已安装并正在运行，或检查 --socket 管道名。）");
     }
 
     /// <summary>

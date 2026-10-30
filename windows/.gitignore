@@ -2,6 +2,9 @@
 bin/
 obj/
 
+# tools/publish.ps1 产物（便携版 ZIP）
+artifacts/
+
 # IDE / 用户本地设置
 *.user
 *.suo

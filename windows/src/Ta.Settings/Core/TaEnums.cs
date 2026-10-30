@@ -493,7 +493,7 @@ public static class AgentCloudPolicies
     public static string Description(AgentCloudPolicy policy) => policy switch
     {
         AgentCloudPolicy.Auto => "本地截图和 OCR 留在设备上；识图、翻译或 DeepSeek OCR 等模型能力按任务使用云端。调用方仍可用 cloud=deny 强制本地。",
-        AgentCloudPolicy.Allow => "允许 Agent 使用你已经在拓中配置的云端模型。每次调用仍会写入是否上云的审计标记。",
+        AgentCloudPolicy.Allow => "允许 Agent 使用你已经在 snapkit 中配置的云端模型。每次调用仍会写入是否上云的审计标记。",
         AgentCloudPolicy.Deny => "所有需要上传图片或文字的 Agent 调用都会被拒绝，只保留本地截图和本地 OCR。",
         _ => string.Empty,
     };

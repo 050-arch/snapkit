@@ -12,6 +12,8 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Ta.Shell</RootNamespace>
+    <!-- snapkit M6：主程序文件名 snapkit.exe（命名空间仍为 Ta.Shell，便于合并上游）。 -->
+    <AssemblyName>snapkit</AssemblyName>
     <!--
       托盘应用：用 WinExe 避免启动时闪一下控制台窗口。
       诊断输出同时写 stdout 与日志文件。stdout 可被重定向到文件，
@@ -29,11 +31,15 @@
     <ApplicationDefaultFont>false</ApplicationDefaultFont>
     <InvariantGlobalization>true</InvariantGlobalization>
       <!--
-        exe 图标。它是二进制产物、仓库不提交；用 tools/make_appicon.py 从
-        Resources/Brand/Ta-AppIcon.png 生成。缺失时不设图标（仍能正常构建）。
+        exe 图标：snapkit 图标（M6），用 windows/tools/MakeIcon 生成。缺失时不设图标（仍能正常构建）。
       -->
       <ApplicationIcon Condition="Exists('..\..\assets\app.ico')">..\..\assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- snapkit M6：托盘弹层、结果条徽章用的品牌图标，内嵌进程序集。 -->
+    <EmbeddedResource Include="..\..\assets\snapkit-256.png" LogicalName="snapkit.BrandIcon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <!--
@@ -61,7 +67,7 @@
     <ProjectReference Include="..\Ta.Pinning\Ta.Pinning.csproj" />
     <ProjectReference Include="..\Ta.LongSession\Ta.LongSession.csproj" />
     <ProjectReference Include="..\Ta.AgentBridge\Ta.AgentBridge.csproj" />
-    <!-- 设置存储 / Provider 档案 / DPAPI 密钥（与设置窗共用 %LOCALAPPDATA%\Ta\settings.json） -->
+    <!-- 设置存储 / Provider 档案 / DPAPI 密钥（与设置窗共用 %LOCALAPPDATA%\snapkit\settings.json） -->
     <ProjectReference Include="..\Ta.Settings\Ta.Settings.csproj" />
   </ItemGroup>
 

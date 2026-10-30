@@ -337,7 +337,7 @@ public static class MenuBarLayout
 
         return new[]
         {
-            new MenuActionEntry(CaptureMode.Interactive, "开始拓取",
+            new MenuActionEntry(CaptureMode.Interactive, "开始截图",
                 "截图后选择取字、复制、钉图或编辑", "⌖",
                 Shortcut(GlobalHotKeyAction.InteractiveCapture), emphasized: true),
 

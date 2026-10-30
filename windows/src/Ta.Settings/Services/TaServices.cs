@@ -62,7 +62,10 @@ public sealed class TaServices
         = new Fakes.FakeAccessibilityPermissionService();
 
     /// <summary>应用版本号（欢迎页底部显示）。</summary>
-    public string Version { get; init; } = "1.0.0";
+    /// snapkit M6：默认读程序集 <c>AssemblyInformationalVersion</c>（来源 windows/Directory.Build.props）。
+    public string Version { get; init; } =
+        (Attribute.GetCustomAttribute(typeof(TaServices).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute))
+            as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? "0.0.0";
 
     /// <summary>
     /// 默认配置：设置与密钥落盘（DPAPI），其余用内存假实现。

@@ -199,7 +199,7 @@ public sealed class RecognitionPage : TaTabPage
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "拓", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(error.Message, "snapkit", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -328,7 +328,7 @@ public sealed class RecognitionPage : TaTabPage
             Brand.TaBrushes.MutedInk,
             wrap: true));
         panel.Children.Add(TaPrimitives.Text(
-            "服务地址、模型名和 Key 在同一台机器上覆盖升级拓时会继续保留。",
+            "服务地址、模型名和 Key 在同一台机器上覆盖升级 snapkit 时会继续保留。",
             Brand.TaTypography.Caption,
             Brand.TaBrushes.MutedInk,
             wrap: true));

@@ -264,7 +264,7 @@ public class CliRunnerTests
             CancellationToken.None));
 
         Assert.Equal(1, launcher.LaunchCount);
-        Assert.Contains("已尝试自动拉起拓", exception.Message);
+        Assert.Contains("已尝试自动拉起 snapkit", exception.Message);
         var (text, code) = CliFailureHandler.Describe(exception);
         Assert.StartsWith("BRIDGE_UNAVAILABLE:", text);
         Assert.Equal(CliExitCode.BridgeUnavailable, code);

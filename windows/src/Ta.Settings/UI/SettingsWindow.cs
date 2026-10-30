@@ -159,7 +159,7 @@ public sealed class SettingsWindow : Window
     {
         _services = services ?? throw new ArgumentNullException(nameof(services));
 
-        Title = $"{Brand.TaBrand.Name} {Brand.TaBrand.EnglishName} 设置";
+        Title = $"{Brand.TaBrand.Name} 设置";
         Width = WindowWidth;
         Height = WindowHeight;
         MinWidth = WindowWidth;

@@ -41,7 +41,7 @@ public sealed class ResultBarView : IResultBarSink, IDisposable
         _measure = measure ?? MeasureWithGdi;
         _defaultDuration = ResultBarLayout.NormalizeDuration(resultBarDuration);
 
-        _window = new LayeredSurfaceWindow($"{TaPalette.BrandName} · {TaPalette.BrandEnglishName}");
+        _window = new LayeredSurfaceWindow(TaPalette.BrandName);
         _window.Create(new Size((int)ResultBarLayout.MinimumWidth, (int)ResultBarLayout.Height));
         _window.MouseUp += OnMouseUp;
 
@@ -282,23 +282,12 @@ public sealed class ResultBarView : IResultBarSink, IDisposable
             (float)ResultBarLayout.BrandBadgeSize,
             (float)ResultBarLayout.BrandBadgeSize);
 
-        using (var badgePath = RoundedRect(badgeRect, 5))
+        // snapkit M6：徽章画应用图标（上游是描边方框里的单字「拓」，英文名放不下）。
+        if (!TaPalette.DrawBrandIcon(g, badgeRect))
         {
+            using var badgePath = RoundedRect(badgeRect, 5);
             using var badgePen = new Pen(Color.FromArgb(209, TaPalette.Cinnabar), 1);
             g.DrawPath(badgePen, badgePath);
-        }
-
-        using (var brandFont = TaPalette.BrandSerifFont(10))
-        using (var brandBrush = new SolidBrush(TaPalette.Cinnabar))
-        {
-            using var brandFormat = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-                FormatFlags = StringFormatFlags.NoWrap,
-            };
-
-            g.DrawString(TaPalette.BrandName, brandFont, brandBrush, badgeRect, brandFormat);
         }
 
         // 关闭按钮 —— processing 状态不显示（ResultBarView.swift:94）。

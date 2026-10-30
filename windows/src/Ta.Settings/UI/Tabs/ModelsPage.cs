@@ -405,7 +405,7 @@ public sealed class ModelsPage : TaTabPage
                 Brand.TaBrushes.Ink,
                 FontWeights.SemiBold),
             TaPrimitives.Text(
-                "选择你常用的服务，拓会自动填写接口和推荐模型。",
+                "选择你常用的服务，snapkit 会自动填写接口和推荐模型。",
                 Brand.TaTypography.Caption,
                 Brand.TaBrushes.MutedInk));
         var footer = BuildRightAlignedRow(next);

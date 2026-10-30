@@ -82,7 +82,7 @@ public sealed class PermissionsPage : TaTabPage
             Brand.TaBrushes.ElevatedPaper84);
 
         return Page(
-            new TaSectionHeader("屏幕录制", "拓需要它才能读取你框选的屏幕区域"),
+            new TaSectionHeader("屏幕录制", "snapkit 需要它才能读取你框选的屏幕区域"),
             screenCard,
             new TaSectionHeader("辅助功能", "仅自动滚动长截图时需要"),
             accessibilityCard,

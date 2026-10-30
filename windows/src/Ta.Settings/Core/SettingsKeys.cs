@@ -6,7 +6,7 @@ namespace Ta.Settings.Core;
 /// 逐行对应 macOS <c>UserDefaults</c>（参考文档 §10.6「全部 UserDefaults Key」）。
 /// ⚠️ 键名字符串必须与 §10.6 完全一致，否则读不到 Mac 版落盘的数据。
 /// Windows 上的存储位置由 <see cref="ISettingsStore"/> 的实现决定
-/// （默认 JSON 文件 <c>%LOCALAPPDATA%\Ta\settings.json</c>）。
+/// （默认 JSON 文件 <c>%LOCALAPPDATA%\snapkit\settings.json</c>）。
 /// </summary>
 public static class SettingsKeys
 {

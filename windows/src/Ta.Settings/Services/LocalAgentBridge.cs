@@ -74,7 +74,8 @@ public sealed class LocalAgentBridge : IAgentBridge
 
     private static IReadOnlyList<string> DefaultCliCandidates()
     {
-        var candidates = new List<string> { Path.Combine(AppContext.BaseDirectory, "Ta.CLI.exe") };
+        // Ta.CLI 的输出文件名是 ta.exe（AssemblyName=ta），与主程序并排或在 PATH 上。
+        var candidates = new List<string> { Path.Combine(AppContext.BaseDirectory, "ta.exe") };
         var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {

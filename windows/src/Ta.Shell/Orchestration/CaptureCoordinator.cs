@@ -480,7 +480,7 @@ public sealed class CaptureCoordinator
         CancellationToken cancellationToken)
     {
         Show(ResultBarKind.Processing, "长截图已开始",
-            "以选区顶部为起点，拓会自动锁定滚动区域并持续采集到底部", autoHide: true);
+            "以选区顶部为起点，snapkit 会自动锁定滚动区域并持续采集到底部", autoHide: true);
 
         var ticket = CaptureTicket();
         var sessionOutcome = await session.RunAsync(selection, cancellationToken);
@@ -684,7 +684,7 @@ public sealed class CaptureCoordinator
         if (!_capture.RequestPermission())
         {
             Show(ResultBarKind.Failure, "需要屏幕录制权限",
-                "请在系统设置中允许「拓」后重试", autoHide: false);
+                "请在系统设置中允许「snapkit」后重试", autoHide: false);
             return false;
         }
 

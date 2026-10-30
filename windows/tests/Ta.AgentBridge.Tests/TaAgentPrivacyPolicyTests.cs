@@ -26,8 +26,8 @@ public class TaAgentPrivacyPolicyTests
 
         Assert.NotNull(error);
         Assert.Equal(AgentErrorCode.TargetBlockedByPrivacyPolicy, error!.Code);
-        Assert.Equal("拓的 Agent 调用已关闭。", error.Message);
-        Assert.Equal("打开拓 → 设置 → Agent 与自动化后启用。", error.Hint);
+        Assert.Equal("snapkit 的 Agent 调用已关闭。", error.Message);
+        Assert.Equal("打开 snapkit → 设置 → Agent 与自动化后启用。", error.Hint);
         Assert.False(error.Retryable);
     }
 
@@ -42,7 +42,7 @@ public class TaAgentPrivacyPolicyTests
 
         Assert.NotNull(error);
         Assert.Equal("Agent 自动截图已关闭。", error!.Message);
-        Assert.Equal("可在拓的 Agent 与自动化设置中启用。", error.Hint);
+        Assert.Equal("可在 snapkit 的 Agent 与自动化设置中启用。", error.Hint);
     }
 
     // ── 规则 3：目标被黑名单/可见窗口/自截阻止 ──────────────────────
@@ -56,7 +56,7 @@ public class TaAgentPrivacyPolicyTests
 
         Assert.NotNull(error);
         Assert.Equal("目标 App 已被 Agent 截图隐私策略阻止。", error!.Message);
-        Assert.Equal("如确有需要，请在拓的隐私 App 黑名单中调整。", error.Hint);
+        Assert.Equal("如确有需要，请在 snapkit 的隐私 App 黑名单中调整。", error.Hint);
     }
 
     [Fact]

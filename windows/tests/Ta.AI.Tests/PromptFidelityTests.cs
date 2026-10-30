@@ -162,7 +162,7 @@ public class PromptFidelityTests
     [Fact]
     public void VisionConnectionTestPromptMatchesMac()
         => Assert.Equal(
-            "这是拓的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。",
+            "这是 snapkit 的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。",
             MultimodalConnectionTest.Prompt);
 
     [Fact]

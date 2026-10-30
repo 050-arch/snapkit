@@ -443,6 +443,9 @@ public sealed class ScrollingImageStitcher
         }
 
         _accumulatedHeight = _firstFrame.Height + _maximumViewportOffset - _minimumViewportOffset;
+        // snapkit：新增帧成为下一次匹配的基准。上游漏了这一句，第 3 帧起都与首帧比对，
+        // 位移被重复累加（三帧 0/40/80 拼出 280 而不是 240，内容重复）。
+        _previousSample = sample;
         return FrameDisposition.Appended;
     }
 

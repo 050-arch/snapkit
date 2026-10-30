@@ -34,6 +34,8 @@
       复用 Ta.AgentBridge 的存储实现（它只依赖 Ta.Core）。
     -->
     <ProjectReference Include="..\Ta.AgentBridge\Ta.AgentBridge.csproj" />
+    <!-- snapkit：测试连接用主程序同一套 Provider 客户端（四套协议）。 -->
+    <ProjectReference Include="..\Ta.AI\Ta.AI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

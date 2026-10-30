@@ -96,7 +96,9 @@ public sealed class ProviderMultimodalService : IMultimodalService
 {
     private readonly ProviderCatalog _catalog;
     private readonly JsonAppSettingsStore _settings;
-    private readonly Ta.AI.OpenAICompatibleVisionClient _client = new();
+    // snapkit：上游这里固定用 OpenAI 兼容客户端，Claude / Gemini / Azure 档案发出的是错误协议；
+    // 改为按档案的 Provider 种类走 MultimodalProviderClient（四套协议统一入口）。
+    private readonly Ta.AI.MultimodalProviderClient _client = new();
 
     public ProviderMultimodalService(ProviderCatalog catalog, JsonAppSettingsStore settings)
     {
@@ -144,17 +146,27 @@ public sealed class ProviderMultimodalService : IMultimodalService
 
         var template = ParseTemplateRaw(templateRaw);
         var png = Ta.Encoding.GdiImageEncoder.Instance.EncodePng(image);
+        var kind = VisionProviderKinds.ToVision(profile.Kind);
 
-        return await _client
-            .RecognizeAsync(
-                profile.BaseUrl,
-                profile.VisionModel,
-                profile.ApiKey,
-                png,
-                template.Prompt(),
-                mimeType: "image/png",
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        Task<string> Send(string prompt) => _client.RecognizeAsync(
+            kind,
+            profile.BaseUrl,
+            profile.VisionModel,
+            profile.ApiKey,
+            png,
+            prompt,
+            mimeType: "image/png",
+            cancellationToken: cancellationToken);
+
+        var answer = await Send(template.Prompt()).ConfigureAwait(false);
+
+        // Mac 版 MultimodalRecognitionService：通用识图被当成 OCR、只回「没有文字」时重试一次。
+        if (template == Ta.AI.MultimodalTaskTemplate.General && Ta.AI.GeneralVisionResponsePolicy.ShouldRetry(answer))
+        {
+            answer = await Send(Ta.AI.GeneralVisionResponsePolicy.RecoveryPrompt).ConfigureAwait(false);
+        }
+
+        return answer;
     }
 
     private Ta.AI.MultimodalTaskTemplate ParseTemplateRaw(string? raw)
@@ -293,7 +305,13 @@ public sealed class ProviderTranslationService : ITranslationService
         ?? throw new InvalidOperationException(
             "请先到「设置 → AI 模型」配置一套带文字模型和视觉模型的服务，然后在翻译设置中选择它。");
 
-    private static Ta.AI.VisionProviderKind MapKind(ProviderKind kind) => kind switch
+    private static Ta.AI.VisionProviderKind MapKind(ProviderKind kind) => VisionProviderKinds.ToVision(kind);
+}
+
+/// <summary>设置里的 Provider 种类 → Ta.AI 协议种类。</summary>
+internal static class VisionProviderKinds
+{
+    public static Ta.AI.VisionProviderKind ToVision(ProviderKind kind) => kind switch
     {
         ProviderKind.AzureOpenAI => Ta.AI.VisionProviderKind.AzureOpenAI,
         ProviderKind.Anthropic => Ta.AI.VisionProviderKind.Anthropic,

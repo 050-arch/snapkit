@@ -80,11 +80,17 @@ public sealed class TaServices
             ? new Fakes.DpapiSecretStore()
             : new Fakes.InMemorySecretStore() as ISecretStore;
 
+        var providers = new AiProviderProfileStore(settings, secrets);
+        // snapkit：测试连接真的发请求（上游是假实现，填错 Key 也显示已连通）。
+        var connectionTests = new ProviderConnectionTests(providers);
+
         return new TaServices
         {
             Settings = settings,
             Secrets = secrets,
-            Providers = new AiProviderProfileStore(settings, secrets),
+            Providers = providers,
+            Recognition = connectionTests,
+            Translation = connectionTests,
             HotKeys = new Fakes.FakeHotKeyService(settings),
             Clipboard = new Fakes.WindowsClipboardService(),
             // 截图由常驻的 Shell 主进程执行：设置/欢迎窗只是独立的前端进程，

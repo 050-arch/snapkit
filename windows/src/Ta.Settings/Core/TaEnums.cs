@@ -130,6 +130,9 @@ public enum OcrEngine
 
     /// <summary>deepSeekOCR2 —— DeepSeek-OCR-2（最新）。</summary>
     DeepSeekOcr2,
+
+    /// <summary>oxr —— snapkit O1：OXR 文档模式（上传到 OXR 服务）。</summary>
+    Oxr,
 }
 
 /// <summary><see cref="OcrEngine"/> 的 rawValue、显示名与派生属性。</summary>
@@ -142,6 +145,7 @@ public static class OcrEngines
         OcrEngine.RapidOcr,
         OcrEngine.PaddleOcr,
         OcrEngine.DeepSeekOcr2,
+        OcrEngine.Oxr,
     };
 
     /// <summary>rawValue。</summary>
@@ -151,6 +155,7 @@ public static class OcrEngines
         OcrEngine.RapidOcr => "rapidOCR",
         OcrEngine.PaddleOcr => "paddleOCR",
         OcrEngine.DeepSeekOcr2 => "deepSeekOCR2",
+        OcrEngine.Oxr => "oxr",
         _ => "appleVision",
     };
 
@@ -160,21 +165,23 @@ public static class OcrEngines
         "rapidOCR" => OcrEngine.RapidOcr,
         "paddleOCR" => OcrEngine.PaddleOcr,
         "deepSeekOCR2" => OcrEngine.DeepSeekOcr2,
+        "oxr" => OcrEngine.Oxr,
         _ => OcrEngine.AppleVision,
     };
 
-    /// <summary>显示名（CaptureModels.swift:45-48）。</summary>
+    /// <summary>显示名（CaptureModels.swift:45-48）。snapkit O1：内置引擎是 PaddleOCR。</summary>
     public static string DisplayName(OcrEngine engine) => engine switch
     {
-        OcrEngine.AppleVision => "Apple Vision（内置）",
+        OcrEngine.AppleVision => "本地识别（内置 PaddleOCR，推荐）",
         OcrEngine.RapidOcr => "RapidOCR 增强包",
         OcrEngine.PaddleOcr => "PaddleOCR 增强包",
         OcrEngine.DeepSeekOcr2 => "DeepSeek-OCR-2（最新）",
-        _ => "Apple Vision（内置）",
+        OcrEngine.Oxr => "OXR 文档模式（上传图片）",
+        _ => "本地识别（内置 PaddleOCR，推荐）",
     };
 
-    /// <summary>是否本机引擎（除 DeepSeek-OCR-2 外都是本机）。</summary>
-    public static bool IsLocalEngine(OcrEngine engine) => engine != OcrEngine.DeepSeekOcr2;
+    /// <summary>是否本机引擎（DeepSeek-OCR-2 和 OXR 文档模式会上传图片）。</summary>
+    public static bool IsLocalEngine(OcrEngine engine) => engine is not (OcrEngine.DeepSeekOcr2 or OcrEngine.Oxr);
 
     /// <summary>是否使用可选增强包。</summary>
     public static bool UsesOptionalPack(OcrEngine engine) => engine is OcrEngine.RapidOcr or OcrEngine.PaddleOcr;

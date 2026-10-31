@@ -107,9 +107,17 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
         }
     }
 
+    /// <summary>任意换行（LF / CRLF / CR）统一成 CRLF。</summary>
+    public static string ToCrLf(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Replace("\n", "\r\n", StringComparison.Ordinal);
+
     private static void WriteText(string text)
     {
-        var bytes = (text + "\0").AsSpan();
+        // snapkit O1：Windows 剪贴板文本约定用 CRLF 换行。只写 LF 时，记事本以外的不少程序
+        // （旧版输入框、部分聊天软件）会把多行粘成一行。
+        var bytes = (ToCrLf(text) + "\0").AsSpan();
 
         // GMEM_MOVEABLE：剪贴板必须用可移动内存块。
         var handle = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)(bytes.Length * sizeof(char)));

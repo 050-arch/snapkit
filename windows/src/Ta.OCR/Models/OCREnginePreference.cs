@@ -20,6 +20,9 @@ public enum OCREnginePreference
     RapidOCR,
     PaddleOCR,
     DeepSeekOCR2,
+
+    /// <summary>snapkit O1：OXR 文档模式（上传到用户配置的 OXR 服务，适合整页文档、表格、公式）。</summary>
+    Oxr,
 }
 
 public static class OCREnginePreferenceExtensions
@@ -28,6 +31,7 @@ public static class OCREnginePreferenceExtensions
     public const string RapidOCRRaw = "rapidOCR";
     public const string PaddleOCRRaw = "paddleOCR";
     public const string DeepSeekOCR2Raw = "deepSeekOCR2";
+    public const string OxrRaw = "oxr";
 
     public static string RawValue(this OCREnginePreference engine) => engine switch
     {
@@ -35,21 +39,25 @@ public static class OCREnginePreferenceExtensions
         OCREnginePreference.RapidOCR => RapidOCRRaw,
         OCREnginePreference.PaddleOCR => PaddleOCRRaw,
         OCREnginePreference.DeepSeekOCR2 => DeepSeekOCR2Raw,
+        OCREnginePreference.Oxr => OxrRaw,
         _ => AppleVisionRaw,
     };
 
     /// <summary>显示名。与 Mac 版 `displayName` 逐字一致（`CaptureModels.swift:46-53`）。</summary>
     public static string DisplayName(this OCREnginePreference engine) => engine switch
     {
-        OCREnginePreference.AppleVision => "Windows 媒体 OCR（内置）",
+        // snapkit O1：内置引擎改为 PaddleOCR（缺模型时退回 Windows 自带 OCR）。
+        OCREnginePreference.AppleVision => "本地识别（内置 PaddleOCR）",
         OCREnginePreference.RapidOCR => "RapidOCR 增强包",
         OCREnginePreference.PaddleOCR => "PaddleOCR 增强包",
         OCREnginePreference.DeepSeekOCR2 => "DeepSeek-OCR-2（最新）",
-        _ => "Windows 媒体 OCR（内置）",
+        OCREnginePreference.Oxr => "OXR 文档模式",
+        _ => "本地识别（内置 PaddleOCR）",
     };
 
     /// <summary>本地引擎（非云端）。对应 Mac `isLocalEngine`（`:55-57`）。</summary>
-    public static bool IsLocalEngine(this OCREnginePreference engine) => engine != OCREnginePreference.DeepSeekOCR2;
+    public static bool IsLocalEngine(this OCREnginePreference engine) =>
+        engine is not (OCREnginePreference.DeepSeekOCR2 or OCREnginePreference.Oxr);
 
     /// <summary>是否依赖可选增强包。对应 Mac `usesOptionalPack`（`:59-61`）。</summary>
     public static bool UsesOptionalPack(this OCREnginePreference engine)
@@ -65,6 +73,7 @@ public static class OCREnginePreferenceExtensions
         RapidOCRRaw => OCREnginePreference.RapidOCR,
         PaddleOCRRaw => OCREnginePreference.PaddleOCR,
         DeepSeekOCR2Raw => OCREnginePreference.DeepSeekOCR2,
+        OxrRaw => OCREnginePreference.Oxr,
         _ => OCREnginePreference.AppleVision,
     };
 }

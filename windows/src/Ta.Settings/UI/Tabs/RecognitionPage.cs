@@ -140,16 +140,125 @@ public sealed class RecognitionPage : TaTabPage
         var engine = CurrentEngine;
         _languageDescription.Text = engine switch
         {
-            OcrEngine.AppleVision => "按优先级填写识别语言代码，以英文逗号分隔。",
+            OcrEngine.AppleVision => "内置 PaddleOCR 同时识别中文和英文，不用设置语言；这里的列表只在缺少模型、退回 Windows 自带 OCR 时生效。",
             OcrEngine.RapidOcr or OcrEngine.PaddleOcr => "增强包使用内置中英文模型；此语言列表只在回退本机 OCR 时生效。",
+            OcrEngine.Oxr => "OXR 自动识别中英文；这里的代码只用于结果元数据。",
             _ => "DeepSeek-OCR-2 自动识别多语言；这里的代码用于结果元数据和回退提示。",
         };
 
         _host.Child = OcrEngines.UsesOptionalPack(engine)
             ? BuildPackSection(engine)
-            : engine == OcrEngine.DeepSeekOcr2
-                ? BuildDeepSeekSection()
-                : null;
+            : engine switch
+            {
+                OcrEngine.DeepSeekOcr2 => BuildDeepSeekSection(),
+                OcrEngine.Oxr => BuildOxrSection(),
+                OcrEngine.AppleVision => TaPrimitives.Text(
+                    "截图里的文字在本机识别，不上传。结果按原图排版：换行、空行、缩进、左右分栏与截图一致，大小写和标点原样保留。",
+                    Brand.TaTypography.Caption,
+                    Brand.TaBrushes.MutedInk,
+                    wrap: true),
+                _ => null,
+            };
+    }
+
+    // ---- OXR 文档模式（snapkit O1）----
+
+    /// <summary>OXR 密钥账号名（与 Shell 的 OxrCloudOcrRecognizer 一致）。</summary>
+    public const string OxrAccount = "snapkit.oxr";
+
+    /// <summary>SoMark 免费公共接口。</summary>
+    public const string OxrFreeBaseUrl = "https://free-oxr.somark.ai/api/v1";
+
+    private FrameworkElement BuildOxrSection()
+    {
+        var panel = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 10, 0, 0) };
+        var baseUrl = Services.Settings.GetString(SettingsKeys.OxrBaseUrl) ?? string.Empty;
+        var ready = EndpointValidator.ValidationMessage(baseUrl) is null;
+        var usesFree = string.Equals(baseUrl.TrimEnd('/'), OxrFreeBaseUrl, StringComparison.OrdinalIgnoreCase);
+
+        panel.Children.Add(TaLayout.H(
+            8,
+            new Brand.TaIcon
+            {
+                Kind = ready ? Brand.TaIconKind.CheckCircle : Brand.TaIconKind.WarningTriangle,
+                Size = 14,
+                Brush = ready ? Brand.TaBrushes.Success : Brand.TaBrushes.Warning,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            TaPrimitives.Text(
+                !ready ? "需要配置 OXR 服务地址" : usesFree ? "正在使用 SoMark 免费接口（图片会上传到 SoMark）" : "OXR 服务已配置",
+                Brand.TaTypography.Caption,
+                ready && !usesFree ? Brand.TaBrushes.Success : Brand.TaBrushes.Warning,
+                FontWeights.Medium)));
+
+        var baseUrlBox = new TaTextBox("例如 http://127.0.0.1:8000/api/v1", baseUrl, 340);
+        baseUrlBox.Input.TextChanged += (_, _) =>
+            Services.Settings.SetString(SettingsKeys.OxrBaseUrl, baseUrlBox.Text.Trim());
+        panel.Children.Add(new TaFieldRow("服务地址", baseUrlBox));
+
+        var hasStoredKey = Services.Secrets.Contains(OxrAccount);
+        var keyBox = new TaPasswordBox();
+        var keyRow = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+        keyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var keyCaption = TaPrimitives.Text(
+            hasStoredKey ? "输入新 Key 以更新" : "API Key（自建服务可留空）",
+            Brand.TaTypography.Caption, Brand.TaBrushes.MutedInk, wrap: true);
+        Grid.SetColumn(keyCaption, 0);
+        keyRow.Children.Add(keyCaption);
+        Grid.SetColumn(keyBox, 1);
+        keyRow.Children.Add(keyBox);
+        panel.Children.Add(keyRow);
+
+        panel.Children.Add(TaLayout.H(
+            9,
+            TaButton.Create(
+                hasStoredKey ? "更新 Key" : "保存 Key",
+                TaButtonKind.Secondary,
+                () =>
+                {
+                    var value = keyBox.Password.Trim();
+                    if (value.Length == 0)
+                    {
+                        return;
+                    }
+
+                    Services.Secrets.Save(value, OxrAccount);
+                    keyBox.Password = string.Empty;
+                    RebuildEngineSection();
+                }),
+            TaButton.Create(
+                "使用 SoMark 免费接口…",
+                TaButtonKind.Secondary,
+                () =>
+                {
+                    var answer = MessageBox.Show(
+                        "免费接口由 SoMark 提供：每次识别都会把截图上传到 SoMark 的服务器，"
+                        + "没有隐私说明，排队时要等 10 秒左右，也不保证一直可用。\n\n"
+                        + "不要用它识别聊天记录、密码、证件等敏感内容。确定使用吗？",
+                        "使用 SoMark 免费 OXR 接口？",
+                        MessageBoxButton.OKCancel,
+                        MessageBoxImage.Warning);
+                    if (answer != MessageBoxResult.OK)
+                    {
+                        return;
+                    }
+
+                    Services.Settings.SetString(SettingsKeys.OxrBaseUrl, OxrFreeBaseUrl);
+                    Services.Secrets.Save("dummy", OxrAccount);
+                    RebuildEngineSection();
+                    UpdateDataPath();
+                })));
+
+        panel.Children.Add(TaPrimitives.Text(
+            "OXR 是 SoMark 开源的文档解析模型，适合整页文档、表格、公式：表格会按行列输出（单元格之间用 Tab 分隔）。"
+            + "它把段落内的折行合并成一段，所以普通截图请用内置 PaddleOCR，那里换行与原图一致。"
+            + "自建服务需要 Linux 和 24 GB 以上显存的 NVIDIA 显卡，见 github.com/SoMarkAI/OXR。",
+            Brand.TaTypography.Caption,
+            Brand.TaBrushes.MutedInk,
+            wrap: true));
+
+        return panel;
     }
 
     // ---- 增强包（SettingsView.swift:261-324）----
@@ -339,15 +448,20 @@ public sealed class RecognitionPage : TaTabPage
     private void UpdateRouteDescription()
     {
         var route = RecognitionRoutes.FromRaw(Services.Settings.GetString(SettingsKeys.RecognitionRoute));
-        var isDeepSeek = CurrentEngine == OcrEngine.DeepSeekOcr2;
+        var remote = CurrentEngine switch
+        {
+            OcrEngine.DeepSeekOcr2 => "DeepSeek-OCR-2",
+            OcrEngine.Oxr => "OXR",
+            _ => null,
+        };
         _routeDescription.Text = route switch
         {
-            RecognitionRoute.LocalOcr => isDeepSeek
-                ? "使用 DeepSeek-OCR-2 服务识别，本次截图会发送到你配置的端点。"
+            RecognitionRoute.LocalOcr => remote is not null
+                ? $"使用 {remote} 服务识别，本次截图会发送到你配置的端点。"
                 : "使用所选 OCR 引擎在本机识别；增强包未安装时回退本机 OCR，不需要 API Key。",
             RecognitionRoute.Multimodal => "把主动框选的图片发送给已配置的 OpenAI-compatible 视觉模型，并复制模型结果。",
-            RecognitionRoute.Smart => isDeepSeek
-                ? "DeepSeek-OCR-2 本身是远程识别；如需“本机优先、低置信度再上传”，请选择本机 OCR 引擎。"
+            RecognitionRoute.Smart => remote is not null
+                ? $"{remote} 本身是远程识别；如需“本机优先、低置信度再上传”，请选择本机 OCR 引擎。"
                 : "先在本机 OCR；低置信度时提示 AI 增强，不会静默上传图片。",
             _ => string.Empty,
         };
@@ -355,11 +469,13 @@ public sealed class RecognitionPage : TaTabPage
 
     private void UpdateDataPath()
     {
-        var isLocal = OcrEngines.IsLocalEngine(CurrentEngine);
-        _dataPathStatus.Text = isLocal ? "普通识别始终在本机完成" : "截图会发送到你配置的 DeepSeek OCR 服务";
+        var engine = CurrentEngine;
+        var isLocal = OcrEngines.IsLocalEngine(engine);
+        var remote = engine == OcrEngine.Oxr ? "OXR 服务" : "DeepSeek OCR 服务";
+        _dataPathStatus.Text = isLocal ? "普通识别始终在本机完成" : $"截图会发送到你配置的 {remote}";
         _dataPathStatus.Foreground = isLocal ? Brand.TaBrushes.Ink : Brand.TaBrushes.Warning;
         _dataPathHint.Text = isLocal
             ? "低置信度结果只会提示增强，不会静默上传。"
-            : "只有选择 DeepSeek-OCR-2 时才上传；切回本机引擎即恢复离线识别。";
+            : $"只有选择 {OcrEngines.DisplayName(engine)} 时才上传；切回本机引擎即恢复离线识别。";
     }
 }

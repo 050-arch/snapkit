@@ -59,15 +59,20 @@ public sealed class ConfiguredOCRService
     private readonly OptionalOCRPackManager _packs;
     private readonly IOCRTextEngine _localEngine;
     private readonly ICloudOCRRecognizer? _cloudRecognizer;
+    private readonly ICloudOCRRecognizer? _documentRecognizer;
 
+    /// <param name="documentRecognizer">snapkit O1：OXR 文档模式（设置里选了 <c>oxr</c> 时使用）。</param>
     public ConfiguredOCRService(
         IOCRSettingStore settings,
         IOCRTextEngine? localEngine = null,
         OptionalOCRPackManager? packs = null,
-        ICloudOCRRecognizer? cloudRecognizer = null)
+        ICloudOCRRecognizer? cloudRecognizer = null,
+        ICloudOCRRecognizer? documentRecognizer = null)
     {
         _settings = settings;
-        _localEngine = localEngine ?? new Engines.WindowsMediaOcrEngine();
+        _documentRecognizer = documentRecognizer;
+        // snapkit O1：内置引擎默认是 PaddleOCR，缺模型或出错时退回 Windows 自带 OCR。
+        _localEngine = localEngine ?? new Engines.BuiltInOcrEngine();
         _packs = packs ?? CreateDefaultPacks(settings);
         _cloudRecognizer = cloudRecognizer;
     }
@@ -96,6 +101,10 @@ public sealed class ConfiguredOCRService
         {
             _ = _packs.PrewarmAsync(engine);
         }
+        else if (engine.IsLocalEngine() && _localEngine is Engines.BuiltInOcrEngine builtIn)
+        {
+            builtIn.Prewarm();
+        }
     }
 
     /// <summary>对应 <c>recognize(image:languages:mergeWrappedLines:)</c>（`:695-713</c>）。</summary>
@@ -120,6 +129,19 @@ public sealed class ConfiguredOCRService
             }
 
             return await _cloudRecognizer
+                .RecognizeAsync(image, languages ?? [], cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        // snapkit O1：OXR 文档模式，与 DeepSeek 一样明确上传，未注入时报错而不静默回退本地。
+        if (engine == OCREnginePreference.Oxr)
+        {
+            if (_documentRecognizer is null)
+            {
+                throw new InvalidOperationException("已选择 OXR 文档模式，但宿主没有提供 OXR 识别实现。");
+            }
+
+            return await _documentRecognizer
                 .RecognizeAsync(image, languages ?? [], cancellationToken)
                 .ConfigureAwait(false);
         }

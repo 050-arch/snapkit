@@ -58,6 +58,9 @@ public static class SettingsKeys
     /// <summary>DeepSeek-OCR-2 输出格式，默认 <c>plainText</c>。</summary>
     public const string DeepSeekOcrPromptMode = "deepSeekOCRPromptMode";
 
+    /// <summary>snapkit O1：OXR 文档模式的服务地址（例如 <c>http://127.0.0.1:8000/api/v1</c>），默认空。</summary>
+    public const string OxrBaseUrl = "oxrBaseURL";
+
     /// <summary>OCR 增强包目录地址（设置时必须 https）。</summary>
     public const string OcrPackCatalogUrl = "ocrPackCatalogURL";
 

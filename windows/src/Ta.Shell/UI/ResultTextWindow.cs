@@ -274,7 +274,8 @@ public sealed class ResultTextWindow : IDisposable
 
         var title = _pendingTitle;
         var subtitle = _pendingSubtitle;
-        _fullText = _pendingText;
+        // snapkit O1：EDIT 控件只认 CRLF 换行，只给 LF 时所有行会挤成一段（实测“堆在一起”的主因之一）。
+        _fullText = Platform.Win32ClipboardService.ToCrLf(_pendingText);
 
         if (_hwnd != IntPtr.Zero)
         {
@@ -331,10 +332,10 @@ public sealed class ResultTextWindow : IDisposable
             0, 0, 0, 0, _hwnd, (IntPtr)IdSubtitle, instance, IntPtr.Zero);
         _edit = Native.CreateWindowEx(
             0, "EDIT", _fullText,
-            // 只留纵向滚动 + 自动换行（横向滚动条视觉噪音大，实测观感差）。
             // snapkit M4：可编辑（上游只读）—— 识别结果常要改一两个字再用，「复制全文」复制改后的内容。
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
-            | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+            // snapkit O1：不自动换行、长行横向滚动 —— 窗口里看到的行就是截图里的行（自动折行会被误认成多了换行）。
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
+            | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN,
             0, 0, 0, 0, _hwnd, (IntPtr)IdEdit, instance, IntPtr.Zero);
         var copyButton = Native.CreateWindowEx(
             0, "BUTTON", "复制全文", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -434,7 +435,7 @@ public sealed class ResultTextWindow : IDisposable
             return (200, 160, 600, 560);
         }
 
-        const int width = 600;
+        const int width = 760;
         const int height = 560;
         var x = info.RcWork.Left + ((info.RcWork.Right - info.RcWork.Left) - width) / 2;
         var y = info.RcWork.Top + Math.Max(24, (info.RcWork.Bottom - info.RcWork.Top - height) / 5);

@@ -368,10 +368,10 @@ public sealed class CaptureActionRouter
         }
 
         // 对应 Mac 版 finishTextTranslation(:809-817)。
-        // 结果窗：原文 + 译文一起展示（视觉回退路径无原文，只展示译文）。
+        // 结果窗：译文在上（已复制的就是它），原文在下对照（视觉回退路径无原文，只展示译文）。
         var body = sourceText is null
             ? translated
-            : sourceText + "\n\n" + new string('─', 28) + "\n\n" + translated;
+            : translated + "\n\n" + new string('─', 28) + "  原文\n\n" + sourceText;
         _resultText?.Show(
             "翻译结果 → " + _translation.TargetLanguage,
             $"{translated.Length} 字 · 已复制到剪贴板",
@@ -412,6 +412,7 @@ public sealed class CaptureActionRouter
             .Select(pair => new Ta.Translate.TranslatedOcrLine(
                 pair.line.Text, pair.text!, pair.line.Box, (float)pair.line.Confidence))
             .ToList();
+        var layout = LayoutOf(lines, request.Image);
 
         if (translatedLines.Count == 0)
         {
@@ -428,17 +429,73 @@ public sealed class CaptureActionRouter
 
         _pins.Pin(rendered, request.Selection);
 
-        var sourceText = string.Join("\n", translatedLines.Select(l => l.SourceText));
-        var translatedText = string.Join("\n", translatedLines.Select(l => l.TranslatedText));
+        // snapkit O1：原文与译文用同一份按位置的排版，行、空行、分栏与截图一一对应；没译到的段保留原文。
+        var sourceText = layout.Text;
+        var translatedText = layout.Render(translations);
         var copied = await CommitTextAsync(translatedText, request, cancellationToken);
 
         _resultText?.Show(
             "翻译结果 → " + _translation.TargetLanguage,
-            $"{translatedLines.Count} 行 · 译文已覆盖在原位" + (copied ? " · 已复制到剪贴板" : ""),
-            sourceText + "\n\n" + new string('─', 28) + "\n\n" + translatedText);
+            $"{layout.Rows.Count} 行 · 译文已覆盖在原位" + (copied ? " · 已复制到剪贴板" : ""),
+            translatedText + "\n\n" + new string('─', 28) + "  原文\n\n" + sourceText);
         Show(ResultBarKind.Success, "译文已覆盖在原位",
-            $"{translatedLines.Count} 行 · {_translation.TargetLanguage}" + (copied ? " · 已复制" : ""), autoHide: true);
+            $"{layout.Rows.Count} 行 · {_translation.TargetLanguage}" + (copied ? " · 已复制" : ""), autoHide: true);
         return CaptureOutcome.Completed("译文已覆盖在原位");
+    }
+
+    /// <summary>识别行（归一化、左上原点）→ 按位置排版（换回像素，字宽估算才准）。</summary>
+    private static Ta.OCR.Text.ScreenTextLayout LayoutOf(IReadOnlyList<OcrLine> lines, RgbaBitmap image) =>
+        Ta.OCR.Text.ScreenTextLayout.Build(lines
+            .Select(line => new Ta.OCR.Text.LayoutSegment(
+                line.Text,
+                line.Box.X * image.Width,
+                line.Box.Y * image.Height,
+                line.Box.Width * image.Width,
+                line.Box.Height * image.Height))
+            .ToList());
+
+    /// <summary>
+    /// 逐行对译（snapkit O1）：本地识别出带位置的行 → 每行单独翻译 → 按原图排版输出。
+    /// 原文几行译文就几行，不会被模型合并成一段。没有可用的行、或本地识别置信度太低时返回 null。
+    /// </summary>
+    private async Task<(string Source, string Translated)?> TranslateByLinesAsync(
+        ActionRequest request,
+        double minimumConfidence,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<OcrLine> lines;
+        try
+        {
+            lines = await _ocr.RecognizeLinesAsync(request.Image, cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Ta.Shell.Program.Log($"逐行识别失败，改用整段识别: {error.Message}");
+            return null;
+        }
+
+        if (lines.Count == 0 || lines.Average(line => line.Confidence) < minimumConfidence)
+        {
+            return null;
+        }
+
+        Show(ResultBarKind.Processing, $"正在逐行翻译 {lines.Count} 行文字…",
+            $"使用 {_translation.SelectedTextModelName}", autoHide: false);
+        _resultText?.ShowProcessing("截图翻译", $"正在逐行翻译 {lines.Count} 行…（{_translation.SelectedTextModelName}）");
+
+        IReadOnlyList<string?> translations;
+        try
+        {
+            translations = await _translation.TranslateSegmentsAsync(lines.Select(l => l.Text).ToList(), cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Ta.Shell.Program.Log($"逐行翻译失败，改用整段翻译: {error.GetType().Name}: {error.Message}");
+            return null;
+        }
+
+        var layout = LayoutOf(lines, request.Image);
+        return (layout.Text, layout.Render(translations));
     }
 
     /// <summary>
@@ -449,6 +506,16 @@ public sealed class CaptureActionRouter
         ActionRequest request,
         CancellationToken cancellationToken)
     {
+        // 空结果或置信度 < 0.55 时走视觉模型（:718-731）。0.55 是 Mac 版硬编码值。
+        const double visionFallbackConfidence = 0.55;
+
+        // snapkit O1：先逐行对译，保住原图的行和排版；走不通再按上游的整段翻译。
+        if (await TranslateByLinesAsync(request, _translation.UsesVisionFallback ? visionFallbackConfidence : 0, cancellationToken)
+            is { } byLines)
+        {
+            return byLines;
+        }
+
         OcrResult ocrResult;
         try
         {
@@ -474,8 +541,6 @@ public sealed class CaptureActionRouter
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // 空结果或置信度 < 0.55 时走视觉模型（:718-731）。0.55 是 Mac 版硬编码值。
-        const double visionFallbackConfidence = 0.55;
         var shouldUseVision = _translation.UsesVisionFallback
             && (ocrResult.Text.Length == 0 || ocrResult.Confidence < visionFallbackConfidence);
 
@@ -668,17 +733,22 @@ public sealed class CaptureActionRouter
     {
         var settings = CaptureSettings.Load(RequireSettings());
 
-        // deepSeekOCR2 是「上传到你配置的服务」，其余都是纯本地 —— 文案必须区分。
-        var isDeepSeek = string.Equals(settings.OcrEngine, "deepSeekOCR2", StringComparison.Ordinal);
+        // deepSeekOCR2 / oxr 是「上传到你配置的服务」，其余都是纯本地 —— 文案必须区分。
+        var remoteName = settings.OcrEngine switch
+        {
+            "deepSeekOCR2" => "DeepSeek-OCR-2",
+            "oxr" => "OXR 文档模式",
+            _ => null,
+        };
 
         // 对应 Mac 版 :497-504。
         Show(ResultBarKind.Processing,
-            isDeepSeek ? "正在使用 DeepSeek-OCR-2 识别…" : "正在本地识别文字…",
-            isDeepSeek ? "截图将发送到你配置的 OCR 服务" : "图片不会上传",
+            remoteName is not null ? $"正在使用 {remoteName} 识别…" : "正在本地识别文字…",
+            remoteName is not null ? "截图将发送到你配置的 OCR 服务" : "图片不会上传",
             autoHide: false);
 
         _resultText?.ShowProcessing(
-            "取字", isDeepSeek ? "正在使用 DeepSeek-OCR-2 识别…" : "正在本地识别文字…");
+            "取字", remoteName is not null ? $"正在使用 {remoteName} 识别…" : "正在本地识别文字…");
 
         OcrResult result;
         try

@@ -273,31 +273,92 @@ public sealed class ProviderTranslationService : ITranslationService
             .ConfigureAwait(false);
     }
 
+    /// <summary>逐行翻译一次请求最多带的行数；整批返回不完整时按这个大小拆开重试。</summary>
+    public const int SegmentRetryChunkSize = 12;
+
     /// <inheritdoc />
+    /// <remarks>
+    /// snapkit O1：
+    /// <list type="bullet">
+    ///   <item>网址、路径、邮箱、纯数字符号这类不需要翻译的行不发给模型，原样保留；</item>
+    ///   <item>模型漏了某些行、多返回或返回坏 JSON 时，不整体失败：按 <see cref="SegmentRetryChunkSize"/> 行一批重试，
+    ///         仍失败的那几行保留原文（返回 null），其余行照常给出译文。</item>
+    /// </list>
+    /// </remarks>
     public async Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
         IReadOnlyList<string> segments,
         CancellationToken cancellationToken = default)
     {
         var profile = RequireProfile();
         var source = _settings.ReadString(SettingKeys.TranslationSourceLanguage, "自动检测");
-        var request = segments.Select((text, index) => new Ta.AI.TranslationSourceSegment(index, text)).ToList();
-
-        var results = await _client
-            .TranslateSegmentsAsync(
-                profile.BaseUrl,
-                profile.TextModel,
-                profile.ApiKey,
-                request,
-                source,
-                TargetLanguage,
-                MapKind(profile.Kind),
-                cancellationToken)
-            .ConfigureAwait(false);
-
-        var byId = results.ToDictionary(r => r.Id, r => r.Text);
-        return segments
-            .Select((_, index) => byId.TryGetValue(index, out var text) && !string.IsNullOrEmpty(text) ? text : null)
+        var results = new string?[segments.Count];
+        var pending = Enumerable.Range(0, segments.Count)
+            .Where(i => !SegmentTranslationRules.KeepAsIs(segments[i]))
             .ToList();
+        foreach (var i in Enumerable.Range(0, segments.Count).Except(pending))
+        {
+            results[i] = segments[i];
+        }
+
+        if (pending.Count == 0)
+        {
+            return results;
+        }
+
+        async Task<bool> TryBatchAsync(IReadOnlyList<int> indexes)
+        {
+            try
+            {
+                var request = indexes.Select(i => new Ta.AI.TranslationSourceSegment(i, segments[i])).ToList();
+                var translated = await _client
+                    .TranslateSegmentsAsync(
+                        profile.BaseUrl,
+                        profile.TextModel,
+                        profile.ApiKey,
+                        request,
+                        source,
+                        TargetLanguage,
+                        MapKind(profile.Kind),
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                foreach (var segment in translated)
+                {
+                    results[segment.Id] = string.IsNullOrEmpty(segment.Text) ? null : segment.Text;
+                }
+
+                return true;
+            }
+            catch (Ta.AI.TranslationProviderException error)
+                when (error.Error is Ta.AI.TranslationProviderError.InvalidSegmentResponse)
+            {
+                return false;
+            }
+        }
+
+        if (!await TryBatchAsync(pending).ConfigureAwait(false))
+        {
+            Program.Log($"[translate] 逐行翻译返回不完整，按每 {SegmentRetryChunkSize} 行重试（共 {pending.Count} 行）");
+            var failed = 0;
+            foreach (var chunk in pending.Chunk(SegmentRetryChunkSize))
+            {
+                if (!await TryBatchAsync(chunk).ConfigureAwait(false))
+                {
+                    failed += chunk.Length;
+                }
+            }
+
+            if (failed == pending.Count)
+            {
+                throw new Ta.AI.TranslationProviderException(new Ta.AI.TranslationProviderError.InvalidSegmentResponse());
+            }
+
+            if (failed > 0)
+            {
+                Program.Log($"[translate] {failed} 行重试后仍没有译文，保留原文");
+            }
+        }
+
+        return results;
     }
 
     private ProviderCatalog.ActiveProfile RequireProfile() =>

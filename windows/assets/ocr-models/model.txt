@@ -1,0 +1,4 @@
+name=PP-OCRv6
+thresh=0.2
+box_thresh=0.45
+unclip_ratio=1.4

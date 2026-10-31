@@ -68,6 +68,11 @@ in LICENSE.txt.
 
 This package bundles the .NET 8 runtime (MIT License, Copyright (c) .NET Foundation
 and Contributors), https://github.com/dotnet/runtime.
+
+Text recognition (ocr-models\) uses PaddleOCR PP-OCRv6 models (Apache License 2.0,
+https://github.com/PaddlePaddle/PaddleOCR) in the ONNX conversion published by RapidOCR
+(Apache License 2.0, https://github.com/RapidAI/RapidOCR), run with ONNX Runtime
+(MIT License, Copyright (c) Microsoft Corporation, https://github.com/microsoft/onnxruntime).
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'NOTICE.txt')
 
 @"
@@ -80,6 +85,9 @@ Start
   Record (the red dot) records the selected region to MP4 with the computer's sound;
   press Alt+A again or click 完成 to stop. To also record your microphone, turn on
   Settings -> 常规 -> 录屏时录麦克风.
+  Extract text and translate run text recognition on this PC (PaddleOCR, no upload). The result
+  keeps the screenshot's layout: same line breaks, blank lines, indentation and columns, and the
+  letters exactly as shown. Translation goes line by line, so the translation has the same lines.
   The other actions have no hotkey by default; bind them in Settings -> 快捷键 if you want.
   If Alt+A does nothing, another app (e.g. WeChat) holds it: change one of the two.
   Settings: tray icon -> 设置, or run snapkit.Settings.exe.

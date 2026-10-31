@@ -238,7 +238,8 @@ internal static class Program
         var ocrSettingStore = new SettingsOcrSettingStore(settings);
         var ocrCore = new Ta.OCR.ConfiguredOCRService(
             ocrSettingStore,
-            cloudRecognizer: new DeepSeekCloudOcrRecognizer(settings));
+            cloudRecognizer: new DeepSeekCloudOcrRecognizer(settings),
+            documentRecognizer: new OxrCloudOcrRecognizer(settings, secrets));
         var ocr = new ConfiguredOcrServiceAdapter(ocrCore, ocrSettingStore);
 
         var multimodal = new ProviderMultimodalService(catalog, settings);

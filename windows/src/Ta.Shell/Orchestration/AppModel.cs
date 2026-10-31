@@ -82,6 +82,15 @@ public sealed class AppModel
 
     public bool IsCapturing { get; private set; }
 
+    /// <summary>
+    /// snapkit：启动时快捷键没注册上（比如被另一个程序或残留的 snapkit 实例占着），
+    /// 需要 <see cref="RetryHotKeyRegistration"/> 定期再试。
+    /// </summary>
+    public bool HotKeyRegistrationPending { get; private set; }
+
+    /// <summary>启动时快捷键注册失败的原因。</summary>
+    public string? HotKeyRegistrationError { get; private set; }
+
     /// <summary>启动参数解析结果。</summary>
     public LaunchPlan LaunchPlan => _launchPlan;
 
@@ -114,8 +123,10 @@ public sealed class AppModel
         {
             _hotKeys.Register(StartCapture);
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            HotKeyRegistrationPending = true;
+            HotKeyRegistrationError = error.Message;
             SetStatusText(HotKeyRegistrationFailedStatus);
         }
 
@@ -189,6 +200,38 @@ public sealed class AppModel
             CaptureOutcomeKind.Cancelled => ReadyStatusText,
             _ => outcome.Message,
         });
+    }
+
+    /// <summary>
+    /// snapkit：启动时没注册上的快捷键再注册一次。占用它的程序退出后就能注册成功，
+    /// 不用重启 snapkit。必须在注册快捷键的那个线程（STA 主线程）上调用。
+    /// </summary>
+    /// <returns>这次注册成功时为 true。</returns>
+    public bool RetryHotKeyRegistration()
+    {
+        if (!HotKeyRegistrationPending)
+        {
+            return false;
+        }
+
+        try
+        {
+            _hotKeys.Register(StartCapture);
+        }
+        catch (Exception error)
+        {
+            HotKeyRegistrationError = error.Message;
+            return false;
+        }
+
+        HotKeyRegistrationPending = false;
+        HotKeyRegistrationError = null;
+        if (StatusText == HotKeyRegistrationFailedStatus)
+        {
+            SetStatusText(ReadyStatusText);
+        }
+
+        return true;
     }
 
     /// <summary>同步入口，供托盘与快捷键回调直接调用。</summary>

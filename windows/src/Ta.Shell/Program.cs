@@ -50,6 +50,9 @@ internal static class Program
 {
     private const string LogPrefix = "[Ta]";
 
+    /// <summary>启动时快捷键没注册上时的重试间隔。</summary>
+    private static readonly TimeSpan HotKeyRetryInterval = TimeSpan.FromSeconds(3);
+
     /// <summary>STA 是必须的：OLE 剪贴板与窗口创建都要求 STA 线程。</summary>
     [STAThread]
     private static int Main(string[] args)
@@ -76,14 +79,27 @@ internal static class Program
         {
             if (!createdNew)
             {
-                if (args.Length > 0 && ForwardToRunningInstance(args))
+                // snapkit：上游在没有参数时（双击 exe、开机自启）不转发、直接再起一个实例。
+                // 两个实例抢 Alt+A：先起的注册上了，后起的失败；随后先起的因命令管道被占
+                // 而退出，剩下的那个没有快捷键，按 Alt+A 毫无反应。
+                // 现在一律交给已在运行的实例；它可能还在启动、管道还没开，所以多等一会儿。
+                if (ForwardToRunningInstance(args.Length > 0 ? args : new[] { AlreadyRunningArgument }, attempts: 8))
                 {
-                    Log($"参数已转发给运行中的实例：{string.Join(' ', args)}");
+                    Log(args.Length > 0
+                        ? $"参数已转发给运行中的实例：{string.Join(' ', args)}"
+                        : "已有实例在运行，本实例退出。");
                     return 0;
                 }
 
-                // 转发失败（首实例可能僵死）：放弃互斥，照常自己启动。
-                Log("转发失败，作为新实例继续启动。");
+                // 转发不通：只有原实例已经不在（互斥被遗弃或已释放）才接替它，否则退出，
+                // 不再出现两个实例。
+                if (!TryTakeOverMutex(mutex))
+                {
+                    Log("已有实例在运行但没有响应，本实例退出。");
+                    return 0;
+                }
+
+                Log("原实例已退出，作为新实例继续启动。");
             }
 
             try
@@ -98,21 +114,41 @@ internal static class Program
         }
     }
 
-    /// <summary>把启动参数写进首实例的命令管道。</summary>
-    private static bool ForwardToRunningInstance(string[] args)
+    /// <summary>没有参数的重复启动转发给首实例时用的占位参数，首实例只记一行日志。</summary>
+    private const string AlreadyRunningArgument = "--already-running";
+
+    /// <summary>把启动参数写进首实例的命令管道；首实例刚启动时管道还没开，按次数重试。</summary>
+    private static bool ForwardToRunningInstance(string[] args, int attempts = 1)
+    {
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(".", AppLaunchPolicy.CommandPipeName, PipeDirection.Out);
+                client.Connect(timeout: 1000);
+                using var writer = new StreamWriter(client) { AutoFlush = true };
+                writer.WriteLine(string.Join('\n', args));
+                return true;
+            }
+            catch (Exception error)
+            {
+                Log($"转发失败（第 {attempt}/{attempts} 次）：{error.Message}");
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>原实例已经退出（互斥被遗弃或已释放）时拿到互斥并返回 true。</summary>
+    private static bool TryTakeOverMutex(Mutex mutex)
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", AppLaunchPolicy.CommandPipeName, PipeDirection.Out);
-            client.Connect(timeout: 2000);
-            using var writer = new StreamWriter(client) { AutoFlush = true };
-            writer.WriteLine(string.Join('\n', args));
-            return true;
+            return mutex.WaitOne(TimeSpan.Zero);
         }
-        catch (Exception error)
+        catch (AbandonedMutexException)
         {
-            Log($"转发失败：{error.Message}");
-            return false;
+            return true;
         }
     }
 
@@ -400,6 +436,10 @@ internal static class Program
         // Windows 这里直接 await —— Main 是 STA 线程，StartAsync 内部的长流程
         // 不阻塞消息泵（StartCapture 是 fire-and-forget）。
         app.StartAsync().GetAwaiter().GetResult();
+        if (app.HotKeyRegistrationPending)
+        {
+            Log($"快捷键注册失败，每 {HotKeyRetryInterval.TotalSeconds:0} 秒重试：{app.HotKeyRegistrationError}");
+        }
 
         // snapkit M1：后台预热截图链路，让首次截图也走热路径。
         _ = Task.Run(() => CaptureWarmup.Run(capture));
@@ -427,6 +467,7 @@ internal static class Program
         };
         pipeListener.Start();
 
+        var hotKeyRetry = System.Diagnostics.Stopwatch.StartNew();
         while (!quit.IsSet)
         {
             // 两条必须周期泵活的东西：
@@ -434,6 +475,17 @@ internal static class Program
             //   2. 全局快捷键的 WM_HOTKEY —— 它投到本线程的队列，不泵就收不到
             tray.ServiceTransientDismissal();
             hotKeys.Pump();
+
+            // snapkit：启动时快捷键被占用，就定期再注册，占用的程序退出后 Alt+A 自动恢复。
+            if (app.HotKeyRegistrationPending && hotKeyRetry.Elapsed >= HotKeyRetryInterval)
+            {
+                hotKeyRetry.Restart();
+                if (app.RetryHotKeyRegistration())
+                {
+                    Log("快捷键重试注册成功：" + string.Join(", ",
+                        hotKeys.ActiveShortcuts.Select(pair => $"{pair.Key}={pair.Value}")));
+                }
+            }
 
             if (Interlocked.Exchange(ref hotKeysReloadPending, 0) == 1)
             {

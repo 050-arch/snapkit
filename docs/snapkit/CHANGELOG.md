@@ -2,7 +2,7 @@
 
 snapkit 是基于 [kangarooking/Ta](https://github.com/kangarooking/Ta)（MIT）改造的 Windows 截图工具。本文件按时间记录每个阶段改了什么、为什么改、验证到什么程度。每完成一个阶段就在最上面加一节。
 
-- 代码：私有仓库 `050-arch/snapkit`，开发分支 `v1/foundation`（尚未合并到 `main`）。
+- 代码：私有仓库 `050-arch/snapkit`。M0–O2 在分支 `v1/foundation` 上开发，2026-10-31 合并到 `main`。之后每个阶段开一个分支，完成后合并到 `main`。
 - 下载：GitHub 预发布 [`v0.1.0-preview`](https://github.com/050-arch/snapkit/releases/tag/v0.1.0-preview)，每个阶段完成后替换 ZIP，链接不变。需要用 050-arch 账号登录才能下载。
 - 每个阶段的技术细节在同目录的阶段文档里（表格最后一列）。
 

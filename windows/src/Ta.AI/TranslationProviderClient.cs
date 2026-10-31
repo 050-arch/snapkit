@@ -100,10 +100,15 @@ public sealed class TranslationProviderClient
             segments,
             TaJson.WriteOptions);
 
-        // ⚠️ 逐字对应 Mac: :81-88。
+        // Mac: :81-88，snapkit O1 加了逐行对译的约束（每项是截图里的一行，结果要与原图逐行对应）。
         var prompt = TaText.JoinLines(new[]
         {
             $"Translate every JSON item's text from {sourceLanguage} to {targetLanguage}.",
+            "Each item is one line (or one column cell) read from a screenshot. Translate each item on its own:",
+            "never merge items, split an item, or move words between items, even when a sentence continues on the next item.",
+            "Keep URLs, file paths, email addresses, code, commands, version numbers, numbers, product and brand names,",
+            "and ALL-CAPS acronyms exactly as written, with the same letter case. Keep the item's leading bullets and symbols.",
+            "If an item has nothing to translate, return its text unchanged.",
             "Return valid JSON only in this exact shape: {\"translations\":[{\"id\":0,\"text\":\"...\"}]}.",
             "Preserve every id exactly once and keep short UI labels concise. Do not add explanations.",
             string.Empty,

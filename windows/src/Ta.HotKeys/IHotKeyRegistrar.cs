@@ -42,6 +42,7 @@ public sealed class HotKeyRegistrationException : Exception
         var combo = shortcut is null ? string.Empty : $" {shortcut.Value.DisplayText}";
         return isConflict
             ? $"“{action.DisplayName()}”快捷键{combo}已被系统或其他应用占用（{errorCode}）。"
+              + "可关闭对方的同名快捷键（如微信截图 Alt+A），或在 snapkit 设置 → 快捷键里换一个。"
             : $"“{action.DisplayName()}”快捷键{combo}注册失败（Win32 错误 {errorCode}）。";
     }
 }

@@ -142,7 +142,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             _source = image;
             _actionHandler = actionHandler;
 
-            Text = "标注 · 拓";
+            Text = "标注 · snapkit";
             StartPosition = WinForms.FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             KeyPreview = true;

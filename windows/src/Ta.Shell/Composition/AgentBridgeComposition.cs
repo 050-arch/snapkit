@@ -146,84 +146,34 @@ public sealed class SettingsPreferenceStore : Ta.AgentBridge.IAgentPreferenceSto
 }
 
 /// <summary>
-/// Agent 标注编辑会话：配方渲染走 <c>TaAgentAnnotationRenderer</c>（与 Mac 渲染逐行对齐），
-/// undo/redo 由本会话维护配方历史。
+/// Agent 标注编辑会话：桥接到 <see cref="Ta.Annotation.AnnotationRecipeSession"/>。
+///
+/// snapkit M5：上游这里只渲染**最后一个**配方，先打码再加箭头时打码会消失（已知缺陷）。
+/// 现在由 AnnotationRecipeSession 把多次 apply 的元素累积起来，每次用原图 + 全部元素重画。
 /// </summary>
 public sealed class AnnotationSessionAdapter : Ta.AgentBridge.IAgentAnnotationSession
 {
-    private readonly RgbaBitmap _baseImage;
-    private readonly Ta.Annotation.TaAgentAnnotationRenderer _renderer = new();
-    private readonly List<AnnotationRecipe> _applied = new();
-    private readonly List<AnnotationRecipe> _redo = new();
-    private readonly object _gate = new();
+    private readonly Ta.Annotation.AnnotationRecipeSession _session;
 
     public AnnotationSessionAdapter(RgbaBitmap baseImage)
     {
-        _baseImage = baseImage;
+        _session = new Ta.Annotation.AnnotationRecipeSession(baseImage);
     }
 
     /// <inheritdoc />
-    public Ta.AgentBridge.AgentTransformResult Apply(AnnotationRecipe recipe)
-    {
-        lock (_gate)
-        {
-            _applied.Add(recipe);
-            _redo.Clear();
-            return Render();
-        }
-    }
+    public Ta.AgentBridge.AgentTransformResult Apply(AnnotationRecipe recipe) => Map(_session.Apply(recipe));
 
     /// <inheritdoc />
-    public Ta.AgentBridge.AgentTransformResult Undo()
-    {
-        lock (_gate)
-        {
-            if (_applied.Count == 0)
-            {
-                return Render();
-            }
-
-            _redo.Add(_applied[^1]);
-            _applied.RemoveAt(_applied.Count - 1);
-            return Render();
-        }
-    }
+    public Ta.AgentBridge.AgentTransformResult Undo() => Map(_session.Undo());
 
     /// <inheritdoc />
-    public Ta.AgentBridge.AgentTransformResult Redo()
+    public Ta.AgentBridge.AgentTransformResult Redo() => Map(_session.Redo());
+
+    private static Ta.AgentBridge.AgentTransformResult Map(Ta.Annotation.AnnotationRecipeSession.Result result) => new()
     {
-        lock (_gate)
-        {
-            if (_redo.Count == 0)
-            {
-                return Render();
-            }
-
-            _applied.Add(_redo[^1]);
-            _redo.RemoveAt(_redo.Count - 1);
-            return Render();
-        }
-    }
-
-    private Ta.AgentBridge.AgentTransformResult Render()
-    {
-        RgbaBitmap image;
-        if (_applied.Count == 0)
-        {
-            image = new RgbaBitmap(_baseImage.Width, _baseImage.Height);
-            Array.Copy(_baseImage.Pixels, image.Pixels, image.Pixels.Length);
-        }
-        else
-        {
-            image = _renderer.Render(_baseImage, _applied[^1]);
-        }
-
-        return new Ta.AgentBridge.AgentTransformResult
-        {
-            Image = image,
-            ElementCount = _applied.Count,
-            CanUndo = _applied.Count > 0,
-            CanRedo = _redo.Count > 0,
-        };
-    }
+        Image = result.Image,
+        ElementCount = result.ElementCount,
+        CanUndo = result.CanUndo,
+        CanRedo = result.CanRedo,
+    };
 }

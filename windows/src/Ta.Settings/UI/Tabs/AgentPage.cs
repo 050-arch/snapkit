@@ -31,20 +31,20 @@ public sealed class AgentPage : TaTabPage
         : base(services)
     {
         _accessEnabled = new TaToggleRow(
-            "允许本机 Agent 调用拓",
+            "允许本机 Agent 调用 snapkit",
             detail: null,
             isOn: Services.Settings.GetBool(SettingsKeys.AgentAccessEnabled, SettingsDefaults.AgentAccessEnabled));
         _accessHint = TaPrimitives.Text(string.Empty, Brand.TaTypography.Caption, Brand.TaBrushes.MutedInk, wrap: true);
 
         _automaticCapture = new TaToggleRow(
             "允许无感自动截图",
-            detail: "普通截图不会弹出拓、抢占前台 App、移动鼠标或发送键盘事件。",
+            detail: "普通截图不会弹出 snapkit、抢占前台 App、移动鼠标或发送键盘事件。",
             isOn: Services.Settings.GetBool(
                 SettingsKeys.AgentAutomaticCaptureAllowed,
                 SettingsDefaults.AgentAutomaticCaptureAllowed));
 
         _allowCaptureTa = new TaToggleRow(
-            "允许 Agent 截取拓自身",
+            "允许 Agent 截取 snapkit 自身",
             detail: null,
             isOn: Services.Settings.GetBool(SettingsKeys.AgentAllowCaptureTa, SettingsDefaults.AgentAllowCaptureTa));
 
@@ -108,7 +108,7 @@ public sealed class AgentPage : TaTabPage
                     new TaFieldRow("默认云端策略", _cloudPolicyPicker),
                     _cloudPolicyHint,
                     new TaStatusLine(
-                        "Agent 只能请求拓执行模型任务，无法读取本机密钥库中的 API Key。",
+                        "Agent 只能请求 snapkit 执行模型任务，无法读取本机密钥库中的 API Key。",
                         Brand.TaIconKind.Key,
                         Brand.TaBrushes.MutedInk,
                         wrap: true)),
@@ -192,7 +192,7 @@ public sealed class AgentPage : TaTabPage
         _denylist.Opacity = enabled ? 1 : 0.45;
 
         _accessHint.Text = enabled
-            ? "CLI、Agent Skill 和 DeepSeek Harness 可以通过仅限当前用户的本机 Bridge 调用拓。"
+            ? "CLI、Agent Skill 和 DeepSeek Harness 可以通过仅限当前用户的本机 Bridge 调用 snapkit。"
             : "除状态与权限检查外，所有 Agent 能力都会被拒绝。";
 
         var policy = AgentCloudPolicies.FromRaw(Services.Settings.GetString(SettingsKeys.AgentCloudPolicy));
@@ -225,7 +225,7 @@ public sealed class AgentPage : TaTabPage
                 TaLayout.H(
                     10,
                     BuildCopyBlock("方式一 · 终端", "复制命令并执行", Brand.TaIconKind.Terminal, "ta.exe status --json"),
-                    BuildCopyBlock("方式二 · 交给 Agent", "复制完整安装提示词", Brand.TaIconKind.Sparkles, "请帮我在这台 Windows 安装拓（Ta）的 CLI 和 Agent Skill。")),
+                    BuildCopyBlock("方式二 · 交给 Agent", "复制完整安装提示词", Brand.TaIconKind.Sparkles, "请帮我在这台 Windows 安装 snapkit 的 CLI 和 Agent Skill。")),
                 new TaStatusLine(
                     "安装后重启 Agent，再运行 ta.exe status --json 验证连接。",
                     Brand.TaIconKind.ShieldCheck,

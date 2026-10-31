@@ -128,7 +128,9 @@ public sealed class TranslationPage : TaTabPage
                     new TaFieldRow("默认翻译方式", modePicker),
                     visionFallback,
                     TaPrimitives.Text(
-                        $"快捷键 {translationShortcut.DisplayText} 始终执行“翻译文字并复制”。",
+                        translationShortcut.IsUnassigned
+                            ? "“截图翻译”可在快捷键页绑定一个专用快捷键，按下后始终执行“翻译文字并复制”。"
+                            : $"快捷键 {translationShortcut.DisplayText} 始终执行“翻译文字并复制”。",
                         Brand.TaTypography.Caption2,
                         Brand.TaBrushes.MutedInk)),
                 new Thickness(14),
@@ -147,7 +149,7 @@ public sealed class TranslationPage : TaTabPage
                         VerticalAlignment = VerticalAlignment.Top,
                     },
                     TaPrimitives.Text(
-                        "API Key 用 Windows DPAPI 加密后保存在本机 %LOCALAPPDATA%\\Ta\\secrets.json，只有当前 Windows 用户能解密，覆盖升级拓后继续保留；只有主动翻译或识图时才会发送所选截图。",
+                        "API Key 用 Windows DPAPI 加密后保存在本机 %LOCALAPPDATA%\\snapkit\\secrets.json，只有当前 Windows 用户能解密，覆盖升级 snapkit 后继续保留；只有主动翻译或识图时才会发送所选截图。",
                         Brand.TaTypography.Caption2,
                         Brand.TaBrushes.MutedInk,
                         wrap: true)),

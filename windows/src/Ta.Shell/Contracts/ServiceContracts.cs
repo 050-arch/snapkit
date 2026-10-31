@@ -59,6 +59,12 @@ public sealed record OcrResult
     public double Confidence { get; }
     public string EngineDisplayName { get; }
 
+    /// <summary>snapkit O2：Markdown 写法；引擎给不出时为 null。</summary>
+    public string? MarkdownText { get; init; }
+
+    /// <summary>snapkit O2：Tab 分列写法；引擎给不出时为 null。</summary>
+    public string? TabbedText { get; init; }
+
     /// <summary>
     /// 低置信度判据：<c>confidence &lt; 0.72</c>。
     /// 逐字对齐 Mac 版 <c>OCRResult.isLowConfidence</c>（:224-226）。
@@ -96,11 +102,25 @@ public sealed record OcrRequestOptions
 /// <c>VisionOCRService</c>。翻译链路的本地识别也走这个接口
 /// （<c>CaptureCoordinator.swift:686</c>）。
 /// </summary>
+/// <summary>
+/// 一行带位置的 OCR 文字（snapkit M4：原位翻译用）。
+/// <see cref="Box"/> 是归一化坐标（0…1），**原点左上、Y 向下**。
+/// </summary>
+public sealed record OcrLine(string Text, RectD Box, double Confidence);
+
 public interface IOcrService
 {
     Task<OcrResult> RecognizeAsync(
         RgbaBitmap image,
         OcrRequestOptions options,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 识别并返回逐行文字与位置（snapkit M4：原位翻译要把译文画回每一行原来的位置）。
+    /// 不合并换行，语言列表与翻译链路一致（空 = 引擎默认）。
+    /// </summary>
+    Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(
+        RgbaBitmap image,
         CancellationToken cancellationToken = default);
 
     /// <summary>预热引擎。对应 Mac 版 prewarmIfNeeded()（AppModel.swift:73）。</summary>
@@ -173,6 +193,14 @@ public interface ITranslationService
     /// <summary>把图片直接交给视觉模型识别并翻译（本地 OCR 不可用时的回退）。</summary>
     Task<string> TranslateImageAsync(
         RgbaBitmap image,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 逐段翻译（snapkit M4：原位翻译）。一次请求带全部段落，返回与输入等长的列表；
+    /// 某段没有译文时对应位置为 null。
+    /// </summary>
+    Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
+        IReadOnlyList<string> segments,
         CancellationToken cancellationToken = default);
 
     /// <summary>本地识别失败时是否允许回退到视觉模型。对应 configuration.usesVisionFallback。</summary>
@@ -255,6 +283,12 @@ public interface IPinController
     /// <summary>把图片钉在屏幕上，位置靠近原选区。</summary>
     void Pin(RgbaBitmap image, CaptureSelection near);
 
+    /// <summary>
+    /// snapkit O2：按原选区的位置和像素尺寸 1:1 钉图（原位翻译用，正好盖住原文）。
+    /// <see cref="Pin"/> 不带尺寸时会把大图缩到 640×480 以内，盖不住原文，字也被缩小。
+    /// </summary>
+    void PinOver(RgbaBitmap image, CaptureSelection selection);
+
     /// <summary>从剪贴板生成钉图；剪贴板没有可钉内容时返回 false。</summary>
     bool PinFromClipboard();
 
@@ -331,6 +365,15 @@ public interface IScreenshotExporter
         IReadOnlyList<RgbaBitmap> images,
         string suggestedBaseName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 快速保存（snapkit M4，覆盖层里 Ctrl+S）：不弹对话框，直接存进默认目录，
+    /// 文件名 = 基础名 + 时间戳（重名时追加序号）。返回文件路径。
+    /// </summary>
+    Task<string> QuickSaveAsync(
+        RgbaBitmap image,
+        string baseName,
+        CancellationToken cancellationToken = default);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -382,6 +425,74 @@ public sealed record LongCaptureOutcome
 public interface ILongCaptureSession
 {
     Task<LongCaptureOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 录屏会话（snapkit V2）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// <summary>录屏会话结果。</summary>
+public sealed record ScreenRecordingOutcome
+{
+    private ScreenRecordingOutcome(
+        bool wasCancelled, string? failureMessage, string? path, TimeSpan duration, int width, int height,
+        bool hasSystemAudio = false, bool hasMicrophone = false, string? audioNote = null)
+    {
+        WasCancelled = wasCancelled;
+        FailureMessage = failureMessage;
+        Path = path;
+        Duration = duration;
+        Width = width;
+        Height = height;
+        HasSystemAudio = hasSystemAudio;
+        HasMicrophone = hasMicrophone;
+        AudioNote = audioNote;
+    }
+
+    public static ScreenRecordingOutcome Cancelled() => new(true, null, null, TimeSpan.Zero, 0, 0);
+
+    public static ScreenRecordingOutcome Failed(string message) =>
+        new(false, message ?? "录屏失败", null, TimeSpan.Zero, 0, 0);
+
+    public static ScreenRecordingOutcome Completed(
+        string path, TimeSpan duration, int width, int height,
+        bool hasSystemAudio = false, bool hasMicrophone = false, string? audioNote = null) =>
+        new(false, null, path, duration, width, height, hasSystemAudio, hasMicrophone, audioNote);
+
+    /// <summary>视频里是否录了电脑声音。</summary>
+    public bool HasSystemAudio { get; }
+
+    /// <summary>视频里是否录了麦克风。</summary>
+    public bool HasMicrophone { get; }
+
+    /// <summary>要录的声音有哪一路没录到、为什么；都录到时为 null。</summary>
+    public string? AudioNote { get; }
+
+    public bool WasCancelled { get; }
+    public string? FailureMessage { get; }
+
+    /// <summary>保存好的 MP4 路径。</summary>
+    public string? Path { get; }
+
+    public TimeSpan Duration { get; }
+    public int Width { get; }
+    public int Height { get; }
+}
+
+/// <summary>
+/// 录屏会话：在选区上录到用户点「完成」/「取消」，或再按一次截图快捷键（<see cref="RequestFinish"/>）。
+/// </summary>
+public interface IScreenRecordingSession
+{
+    /// <summary>是否正在录。正在录时再按截图快捷键 = 结束录屏，而不是开始新截图。</summary>
+    bool IsRecording { get; }
+
+    /// <summary>结束并保存当前录屏。</summary>
+    void RequestFinish();
+
+    Task<ScreenRecordingOutcome> RunAsync(
         CaptureSelection selection,
         CancellationToken cancellationToken = default);
 }

@@ -64,16 +64,36 @@ public static class TaBrandAssets
         return LoadImage(path);
     }
 
-    /// <summary>取 <c>Resources/Brand/Ta-AppIcon.png</c>。</summary>
-    public static BitmapImage? AppIconImage()
+    private static readonly Lazy<BitmapImage?> EmbeddedAppIcon = new(LoadEmbeddedAppIcon);
+
+    /// <summary>
+    /// 应用图标。snapkit M6：取内嵌资源 snapkit-256.png —— 上游从仓库里找 <c>Resources/Brand/Ta-AppIcon.png</c>，
+    /// 打包后的程序旁边没有仓库目录，图标就退化成画一个字。
+    /// </summary>
+    public static BitmapImage? AppIconImage() => EmbeddedAppIcon.Value;
+
+    private static BitmapImage? LoadEmbeddedAppIcon()
     {
-        var root = BrandRoot;
-        if (root is null)
+        try
+        {
+            using var stream = typeof(TaBrandAssets).Assembly.GetManifestResourceStream("snapkit.BrandIcon.png");
+            if (stream is null)
+            {
+                return null;
+            }
+
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception)
         {
             return null;
         }
-
-        return LoadImage(Path.Combine(root, "Ta-AppIcon.png"));
     }
 
     private static string? LocateBrandRoot()

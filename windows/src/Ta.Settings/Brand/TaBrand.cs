@@ -5,14 +5,14 @@ namespace Ta.Settings.Brand;
 /// </summary>
 public static class TaBrand
 {
-    /// <summary>中文名「拓」。</summary>
-    public const string Name = "拓";
+    /// <summary>产品名（snapkit M6：上游为「拓」）。</summary>
+    public const string Name = "snapkit";
 
-    /// <summary>英文名「Ta」。</summary>
-    public const string EnglishName = "Ta";
+    /// <summary>英文名。snapkit 中英文同名；保留字段供上游代码引用。</summary>
+    public const string EnglishName = "snapkit";
 
-    /// <summary>Tagline：把屏幕上的信息，拓下来。</summary>
-    public const string Tagline = "把屏幕上的信息，拓下来。";
+    /// <summary>Tagline。</summary>
+    public const string Tagline = "一键截图，信息到手。";
 
     /// <summary>一句话描述。</summary>
     public const string ProductDescription = "截图、识别、翻译与标注，一步完成";

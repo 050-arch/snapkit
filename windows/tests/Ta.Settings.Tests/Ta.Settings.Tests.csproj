@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Ta.Settings\Ta.Settings.csproj" />
+    <!-- snapkit：校验设置窗默认快捷键与主程序实际注册的一致。 -->
+    <ProjectReference Include="..\..\src\Ta.HotKeys\Ta.HotKeys.csproj" />
   </ItemGroup>
 
 </Project>

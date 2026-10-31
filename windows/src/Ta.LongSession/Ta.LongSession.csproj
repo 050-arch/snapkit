@@ -34,6 +34,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- snapkit V2：录屏 HUD 复用这里的 Win32 封装与画布。 -->
+    <InternalsVisibleTo Include="Ta.Recording" />
+    <InternalsVisibleTo Include="Ta.LongSession.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ta.Core\Ta.Core.csproj" />
     <ProjectReference Include="..\Ta.Platform\Ta.Platform.csproj" />
   </ItemGroup>

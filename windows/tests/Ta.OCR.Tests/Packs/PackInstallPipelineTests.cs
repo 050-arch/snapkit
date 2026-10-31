@@ -54,7 +54,7 @@ public class PackInstallPipelineTests
         _ = await fixture.CreateManager().InstallRecommendedAsync(
             OCREnginePreference.PaddleOCR, _ => { });
 
-        Assert.EndsWith(Path.Combine("AI Screenshot", "OCRPacks", "paddleOCR"), fixture.PackDirectory);
+        Assert.EndsWith(Path.Combine("snapkit", "OCRPacks", "paddleOCR"), fixture.PackDirectory);
     }
 
     [Fact]

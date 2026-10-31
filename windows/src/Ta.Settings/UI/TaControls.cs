@@ -1006,7 +1006,7 @@ public sealed class TaHotKeyRecorder : Border
             FontWeights.Medium,
             mono: true);
         Child = _label;
-        ToolTip = "可设置单键或组合键；按 Escape 取消";
+        ToolTip = IdleToolTip;
 
         MouseLeftButtonUp += (_, _) =>
         {
@@ -1042,7 +1042,7 @@ public sealed class TaHotKeyRecorder : Border
     {
         _isRecording = true;
         _label.Text = "请按新快捷键…";
-        ToolTip = "按 Escape 取消录制";
+        ToolTip = "Backspace 清除，Escape 取消录制";
         BorderBrush = Brand.TaBrushes.Cinnabar;
         BorderThickness = new Thickness(1.5);
     }
@@ -1057,7 +1057,7 @@ public sealed class TaHotKeyRecorder : Border
 
         _isRecording = false;
         _label.Text = _shortcut.DisplayText;
-        ToolTip = "可设置单键或组合键；按 Escape 取消";
+        ToolTip = IdleToolTip;
         BorderBrush = Brand.TaBrushes.Hairline;
         BorderThickness = new Thickness(1);
     }
@@ -1074,6 +1074,13 @@ public sealed class TaHotKeyRecorder : Border
         if (e.Key == Key.Escape)
         {
             CancelRecording();
+            return;
+        }
+
+        // snapkit：Backspace / Delete 清除这个动作的快捷键（改为「未设置」）。
+        if (e.Key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            Commit(Dom.HotKeyShortcut.Unassigned);
             return;
         }
 
@@ -1113,15 +1120,21 @@ public sealed class TaHotKeyRecorder : Border
             return;
         }
 
-        var shortcut = new Dom.HotKeyShortcut((ushort)virtualKey, modifiers, label);
+        Commit(new Dom.HotKeyShortcut((ushort)virtualKey, modifiers, label));
+    }
+
+    private void Commit(Dom.HotKeyShortcut shortcut)
+    {
         _shortcut = shortcut;
         _isRecording = false;
         _label.Text = shortcut.DisplayText;
-        ToolTip = "可设置单键或组合键；按 Escape 取消";
+        ToolTip = IdleToolTip;
         BorderBrush = Brand.TaBrushes.Hairline;
         BorderThickness = new Thickness(1);
         ShortcutChanged?.Invoke(this, shortcut);
     }
+
+    private const string IdleToolTip = "点击后按新快捷键；Backspace 清除，Escape 取消";
 
     private static string KeyLabel(int virtualKey)
     {

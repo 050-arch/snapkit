@@ -55,6 +55,34 @@ public sealed class FileScreenshotExporter : IScreenshotExporter
         return Task.FromResult<IReadOnlyList<string>?>(paths);
     }
 
+    /// <summary>
+    /// 快速保存的默认目录（snapkit M4）：「图片」库下的 snapkit 文件夹，不存在时创建。
+    /// </summary>
+    public static string DefaultDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "snapkit");
+
+    /// <inheritdoc />
+    public Task<string> QuickSaveAsync(
+        RgbaBitmap image,
+        string baseName,
+        CancellationToken cancellationToken = default)
+    {
+        var directory = DefaultDirectory;
+        Directory.CreateDirectory(directory);
+
+        var fileName = BuildFileName(baseName, "png");
+        var target = Path.Combine(directory, fileName);
+
+        // 同一秒内连按两次 Ctrl+S：追加序号，不覆盖上一张。
+        for (var suffix = 2; File.Exists(target); suffix++)
+        {
+            target = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(fileName)}-{suffix}.png");
+        }
+
+        _encoder.Save(image, target);
+        return Task.FromResult(target);
+    }
+
     private static string BuildFileName(string suggestedBaseName, string extension)
     {
         var baseName = string.IsNullOrWhiteSpace(suggestedBaseName)
@@ -90,6 +118,10 @@ public sealed class PinControllerAdapter : IPinController, IDisposable
     /// <inheritdoc />
     public void Pin(RgbaBitmap image, CaptureSelection near) =>
         _controller.Pin(image, near);
+
+    /// <inheritdoc />
+    public void PinOver(RgbaBitmap image, CaptureSelection selection) =>
+        _controller.Pin(image, selection, new Ta.Pinning.PinSizeD(image.Width, image.Height));
 
     /// <inheritdoc />
     public bool PinFromClipboard() => _controller.PinFromClipboard();
@@ -171,6 +203,73 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
 
     public void Dispose()
     {
+    }
+}
+
+/// <summary>
+/// <see cref="IScreenRecordingSession"/> → <see cref="Ta.Recording.RecordingSession"/> 适配（snapkit V2）。
+/// 视频存到 视频\snapkit，文件名带时间戳；同一秒内重名时追加序号。
+/// </summary>
+public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
+{
+    private readonly Ta.Recording.RecordingSession _session = new();
+    private readonly ISettingsStore _settings;
+
+    public ScreenRecordingSessionAdapter(ISettingsStore settings) => _settings = settings;
+
+    /// <inheritdoc />
+    public bool IsRecording => _session.IsActive;
+
+    /// <inheritdoc />
+    public void RequestFinish() => _session.RequestFinish();
+
+    /// <inheritdoc />
+    public async Task<ScreenRecordingOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default)
+    {
+        var options = new Ta.Recording.RecordingOptions
+        {
+            OutputPath = UniquePath(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)),
+            CaptureSystemAudio = _settings.ReadBool(Orchestration.SettingKeys.RecordSystemAudio, true),
+            CaptureMicrophone = _settings.ReadBool(Orchestration.SettingKeys.RecordMicrophone, false),
+        };
+        Program.Log($"[record] 开始录屏 {selection.GlobalRect} → {options.OutputPath} "
+                    + $"电脑声音={options.CaptureSystemAudio} 麦克风={options.CaptureMicrophone}");
+
+        var outcome = await _session.RunAsync(selection, options, cancellationToken).ConfigureAwait(false);
+        Program.Log($"[record] 结束：取消={outcome.WasCancelled} 失败={outcome.FailureMessage ?? "-"} "
+                    + $"帧={outcome.Result?.Frames} 丢帧={outcome.Result?.DroppedFrames} "
+                    + $"电脑声音={outcome.Result?.HasSystemAudio} 麦克风={outcome.Result?.HasMicrophone} {outcome.Result?.AudioNote}");
+
+        return outcome switch
+        {
+            { WasCancelled: true } => ScreenRecordingOutcome.Cancelled(),
+            { FailureMessage: { } message } => ScreenRecordingOutcome.Failed(message),
+            { Result: { } result } => ScreenRecordingOutcome.Completed(
+                result.Path, result.Duration, result.Width, result.Height,
+                result.HasSystemAudio, result.HasMicrophone, result.AudioNote),
+            _ => ScreenRecordingOutcome.Failed("录屏没有生成视频"),
+        };
+    }
+
+    private static string UniquePath(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return path;
+        }
+
+        var directory = Path.GetDirectoryName(path)!;
+        var name = Path.GetFileNameWithoutExtension(path);
+        for (var i = 2; ; i++)
+        {
+            var candidate = Path.Combine(directory, $"{name} ({i}).mp4");
+            if (!File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
     }
 }
 

@@ -149,6 +149,8 @@ public sealed class AppModel
             return;
         }
 
+        CaptureLatency.Begin();
+
         // 对应 Mac 版 :170 的 NotificationCenter.post(.taMenuBarShouldClose)。
         // 这是任务书 E 项（不把自身截进图）的第一道防线。
         _hooks.CloseSelfPanels?.Invoke();

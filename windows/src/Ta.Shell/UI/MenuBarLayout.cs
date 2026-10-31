@@ -330,14 +330,18 @@ public static class MenuBarLayout
     public static IReadOnlyList<MenuActionEntry> BuildEntries(
         IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut>? shortcuts = null)
     {
-        string Shortcut(GlobalHotKeyAction action) =>
-            (shortcuts is not null && shortcuts.TryGetValue(action, out var value)
-                ? value.DisplayText
-                : action.DefaultShortcut().DisplayText);
+        string Shortcut(GlobalHotKeyAction action)
+        {
+            var shortcut = shortcuts is not null && shortcuts.TryGetValue(action, out var value)
+                ? value
+                : action.DefaultShortcut();
+            // snapkit：未设置的动作在菜单里不显示键位。
+            return shortcut.IsUnassigned ? string.Empty : shortcut.DisplayText;
+        }
 
         return new[]
         {
-            new MenuActionEntry(CaptureMode.Interactive, "开始拓取",
+            new MenuActionEntry(CaptureMode.Interactive, "开始截图",
                 "截图后选择取字、复制、钉图或编辑", "⌖",
                 Shortcut(GlobalHotKeyAction.InteractiveCapture), emphasized: true),
 

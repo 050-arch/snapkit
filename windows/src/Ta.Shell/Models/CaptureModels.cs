@@ -86,6 +86,21 @@ public enum CaptureQuickAction
 
     /// <summary>AI 美化。⚠️ macOS 版也未实现，入口可见但必须如实标注「开发中」。</summary>
     Beautify,
+
+    /// <summary>
+    /// 以当前选区为起点开始滚动长截图（snapkit M2b，对标微信工具栏的“长截图”）。
+    /// 由 CaptureCoordinator 直接接管，不经 CaptureActionRouter，也不记为“上次动作”。
+    /// </summary>
+    LongCapture,
+
+    /// <summary>快速保存到默认目录，不弹对话框（snapkit M4，覆盖层里 Ctrl+S）。</summary>
+    QuickSave,
+
+    /// <summary>
+    /// 录制当前选区（snapkit V2）。与长截图一样由 CaptureCoordinator 直接接管，
+    /// 不经 CaptureActionRouter，也不记为“上次动作”。
+    /// </summary>
+    Record,
 }
 
 public static class CaptureQuickActionExtensions
@@ -101,6 +116,9 @@ public static class CaptureQuickActionExtensions
         CaptureQuickAction.Edit => "edit",
         CaptureQuickAction.Save => "save",
         CaptureQuickAction.Beautify => "beautify",
+        CaptureQuickAction.LongCapture => "longCapture",
+        CaptureQuickAction.QuickSave => "quickSave",
+        CaptureQuickAction.Record => "record",
         _ => action.ToString(),
     };
 

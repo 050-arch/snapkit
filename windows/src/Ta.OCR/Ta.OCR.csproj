@@ -34,4 +34,18 @@
     <ProjectReference Include="..\Ta.Platform\Ta.Platform.csproj" />
   </ItemGroup>
 
+  <!--
+    snapkit O1：内置引擎改用 PaddleOCR（ONNX Runtime，CPU）。模型随程序发布在 exe 旁的 ocr-models\
+    （来源与许可见 windows\assets\ocr-models\README.md）。引用本项目的 exe 会把它们一起复制到输出目录。
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\assets\ocr-models\*.onnx;..\..\assets\ocr-models\dict.txt;..\..\assets\ocr-models\model.txt"
+          Link="ocr-models\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

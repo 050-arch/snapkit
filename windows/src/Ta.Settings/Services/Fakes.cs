@@ -35,7 +35,7 @@ public static class Fakes
     /// </remarks>
     public sealed class DpapiSecretStore : ISecretStore
     {
-        private const string DirectoryName = "Ta";
+        private const string DirectoryName = "snapkit";
 
         private const string FileName = "secrets.json";
 
@@ -365,7 +365,8 @@ public static class Fakes
                         continue;
                     }
 
-                    if (ShortcutFor(other) == shortcut)
+                    // 「未设置」可以有多个，不算重复。
+                    if (!shortcut.IsUnassigned && ShortcutFor(other) == shortcut)
                     {
                         throw new InvalidOperationException(
                             $"这个组合已用于“{Dom.GlobalHotKeyActions.DisplayName(other)}”，请换一个快捷键。");
@@ -618,7 +619,7 @@ public static class Fakes
         public bool IsCapturing => false;
 
         /// <inheritdoc />
-        public string StatusText => "准备好了，选择一个操作开始拓取";
+        public string StatusText => "准备好了，选择一个操作开始截图";
 
         /// <inheritdoc />
         public void StartCapture(Dom.CaptureMode mode)

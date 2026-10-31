@@ -37,6 +37,24 @@ public sealed class ResultTextWindow : IDisposable
     private const int IdClose = 103;
     private const int IdCaptionClose = 104;
 
+    // snapkit O2：格式切换（纯文本 / Markdown / 表格），按 ResultTextFormat 的顺序。
+    private const int IdFormatPlain = 105;
+    private const int IdFormatMarkdown = 106;
+    private const int IdFormatTabbed = 107;
+    private static readonly string[] FormatLabels = { "纯文本", "Markdown", "表格" };
+
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    private const uint WM_EXITSIZEMOVE = 0x0232;
+    private const int HTLEFT = 10;
+    private const int HTRIGHT = 11;
+    private const int HTTOP = 12;
+    private const int HTTOPLEFT = 13;
+    private const int HTTOPRIGHT = 14;
+    private const int HTBOTTOM = 15;
+    private const int HTBOTTOMLEFT = 16;
+    private const int HTBOTTOMRIGHT = 17;
+    private const uint MONITOR_DEFAULTTONULL = 0;
+
     private const uint WS_CHILD = 0x4000_0000;
     private const uint WS_VISIBLE = 0x1000_0000;
     private const uint WS_VSCROLL = 0x0020_0000;
@@ -48,7 +66,6 @@ public sealed class ResultTextWindow : IDisposable
     private const uint WS_EX_TOPMOST = 0x0000_0008;
 
     private const uint ES_MULTILINE = 0x0004;
-    private const uint ES_READONLY = 0x0400;
     private const uint ES_AUTOVSCROLL = 0x0040;
     private const uint ES_AUTOHSCROLL = 0x0080;
 
@@ -68,6 +85,9 @@ public sealed class ResultTextWindow : IDisposable
     private const uint WM_APP_SHOW = 0x8001;
     private const uint WM_TIMER = 0x0113;
     private const uint AutoCloseTimerId = 1;
+    private const long EN_SETFOCUS = 0x0100;
+    private const long EN_CHANGE = 0x0300;
+    private const uint ES_WANTRETURN = 0x1000;
     private const int AutoCloseSeconds = 30;
 
     private const int HTCLIENT = 1;
@@ -86,11 +106,14 @@ public sealed class ResultTextWindow : IDisposable
 
     private readonly object _gate = new();
     private readonly IClipboardService _clipboard;
+    private readonly ISettingsStore? _settings;
 
     // 待展示内容（任意线程写，泵线程读 —— 单生产者语义，引用赋值原子）。
     private string _pendingTitle = string.Empty;
     private string _pendingSubtitle = string.Empty;
-    private string _pendingText = string.Empty;
+    private ResultTexts _pendingTexts = new(string.Empty);
+    private ResultTexts? _pendingCopyPart;
+    private ResultTextFormat _pendingFormat;
     private volatile bool _pendingHide;
 
     private Thread? _pumpThread;
@@ -109,11 +132,19 @@ public sealed class ResultTextWindow : IDisposable
     private double _scale = 1;
     private bool _isProcessing;
     private string _fullText = string.Empty;
+    private ResultTexts _texts = new(string.Empty);
+    private ResultTexts? _copyPart;
+    private ResultTextFormat _format;
+    private readonly IntPtr[] _formatButtons = new IntPtr[3];
 
-    /// <summary>构造。clipboard 用于「复制全文」按钮（与动作提交同一后端）。</summary>
-    public ResultTextWindow(IClipboardService clipboard)
+    /// <summary>
+    /// 构造。clipboard 用于「复制全文」按钮（与动作提交同一后端）；
+    /// settings 用来记住格式选择和窗口大小位置（snapkit O2，可为空）。
+    /// </summary>
+    public ResultTextWindow(IClipboardService clipboard, ISettingsStore? settings = null)
     {
         _clipboard = clipboard ?? throw new ArgumentNullException(nameof(clipboard));
+        _settings = settings;
     }
 
     /// <summary>
@@ -121,9 +152,17 @@ public sealed class ResultTextWindow : IDisposable
     /// 窗口已存在时复用（更新标题与正文并前置），否则在泵线程上创建。
     /// </summary>
     public void Show(string title, string subtitle, string text)
-        => Enqueue(title, subtitle, text, isProcessing: false);
+        => Enqueue(title, subtitle, new ResultTexts(text ?? string.Empty), ResultTextFormat.Plain, null, isProcessing: false);
 
-    private void Enqueue(string title, string subtitle, string text, bool isProcessing)
+    /// <summary>
+    /// snapkit O2：展示带几种格式的结果。有 Markdown / 表格写法时窗口底部出现格式切换，
+    /// 切换后正文换成该格式，并把 <paramref name="copyPart"/>（为空时是整份正文）的该格式复制到剪贴板。
+    /// </summary>
+    /// <param name="copyPart">切换格式时复制的部分（翻译结果只复制译文，不带下面的原文）。</param>
+    public void Show(string title, string subtitle, ResultTexts texts, ResultTextFormat format, ResultTexts? copyPart = null)
+        => Enqueue(title, subtitle, texts, format, copyPart, isProcessing: false);
+
+    private void Enqueue(string title, string subtitle, ResultTexts texts, ResultTextFormat format, ResultTexts? copyPart, bool isProcessing)
     {
         // ⚠️ isProcessing 由调用入口显式传入 —— 曾经 ShowProcessing 先设 true 再调
         // Show（Show 里无条件设 false），顺序覆盖导致等待态也启动 30 秒自动关闭：
@@ -131,7 +170,9 @@ public sealed class ResultTextWindow : IDisposable
         _isProcessing = isProcessing;
         _pendingTitle = title;
         _pendingSubtitle = subtitle;
-        _pendingText = text ?? string.Empty;
+        _pendingTexts = texts;
+        _pendingFormat = format;
+        _pendingCopyPart = copyPart;
 
         lock (_gate)
         {
@@ -158,18 +199,23 @@ public sealed class ResultTextWindow : IDisposable
     /// 结果到达后调用方再用 <see cref="Show"/> 更新内容（窗口复用）。
     /// </summary>
     public void ShowProcessing(string title, string subtitle)
-        => Enqueue(title, subtitle, "正在处理，请稍候…\n\n结果出来后会显示在这里。",
-            isProcessing: true);
+        => Enqueue(title, subtitle, new ResultTexts("正在处理，请稍候…\n\n结果出来后会显示在这里。"),
+            ResultTextFormat.Plain, null, isProcessing: true);
 
     /// <summary>
     /// 隐藏窗口（保持泵线程与内容）—— 截图开始前调用，避免置顶窗遮挡用户要截的内容。
     /// ⚠️ 实测事故：加 TOPMOST 后用户框选区域被等待窗盖住，OCR 截到的是窗口自己的
     /// 空白纸底 →「选区内明明有汉字却识别不出」（dump 图实锤）。
     /// </summary>
-    public void Hide()
+    /// <returns>调用前窗口是否可见 —— 不可见时调用方无需等待 DWM 合成（snapkit M1）。</returns>
+    public bool Hide()
     {
+        var hwnd = _hwnd;
+        var wasVisible = hwnd != IntPtr.Zero && Native.IsWindowVisible(hwnd);
+
         _pendingHide = true;
         Native.PostThreadMessageW(_pumpThreadId, WM_APP_SHOW, IntPtr.Zero, IntPtr.Zero);
+        return wasVisible;
     }
 
     /// <summary>关闭窗口并结束泵线程（若已启动）。供进程退出清理。</summary>
@@ -188,6 +234,25 @@ public sealed class ResultTextWindow : IDisposable
     }
 
     public void Dispose() => Close();
+
+    /// <summary>正文框当前内容（用户可能改过）；读不到时退回原始识别结果。只在泵线程调用。</summary>
+    private string ReadEditText()
+    {
+        if (_edit == IntPtr.Zero)
+        {
+            return _fullText;
+        }
+
+        var length = Native.GetWindowTextLengthW(_edit);
+        if (length <= 0)
+        {
+            return string.Empty;
+        }
+
+        var buffer = new char[length + 1];
+        var read = Native.GetWindowTextW(_edit, buffer, buffer.Length);
+        return new string(buffer, 0, read);
+    }
 
     // ─────────────────────────────────────────────────────────────────────
     // 泵线程 —— 以下成员只在该线程访问
@@ -248,7 +313,11 @@ public sealed class ResultTextWindow : IDisposable
 
         var title = _pendingTitle;
         var subtitle = _pendingSubtitle;
-        _fullText = _pendingText;
+        _texts = _pendingTexts;
+        _copyPart = _pendingCopyPart;
+        _format = _texts.HasAlternatives ? _pendingFormat : ResultTextFormat.Plain;
+        // snapkit O1：EDIT 控件只认 CRLF 换行，只给 LF 时所有行会挤成一段（实测“堆在一起”的主因之一）。
+        _fullText = Platform.Win32ClipboardService.ToCrLf(_texts.For(_format));
 
         if (_hwnd != IntPtr.Zero)
         {
@@ -256,6 +325,8 @@ public sealed class ResultTextWindow : IDisposable
             Native.SetWindowTextW(_title, title);
             Native.SetWindowTextW(_subtitle, subtitle);
             Native.SetWindowTextW(_edit, _fullText);
+            Native.SetWindowTextW(Native.GetDlgItem(_hwnd, IdCopy), "复制全文");
+            UpdateFormatButtons();
             Native.ShowWindow(_hwnd, SW_SHOW);
             Native.SetForegroundWindow(_hwnd);
             UpdateAutoCloseTimer();
@@ -263,7 +334,7 @@ public sealed class ResultTextWindow : IDisposable
         }
 
         var instance = Marshal.GetHINSTANCE(typeof(ResultTextWindow).Module);
-        var placement = ComputePlacement();
+        var placement = SavedBounds() ?? ComputePlacement();
 
         // 无边框（WS_POPUP）+ WS_THICKFRAME 保留 DWM 阴影；客户区由 WM_NCCALCSIZE 归零。
         // WS_EX_TOPMOST：切到别的软件也不被盖住（实测反馈「切屏后小窗会消失」）。
@@ -305,9 +376,10 @@ public sealed class ResultTextWindow : IDisposable
             0, 0, 0, 0, _hwnd, (IntPtr)IdSubtitle, instance, IntPtr.Zero);
         _edit = Native.CreateWindowEx(
             0, "EDIT", _fullText,
-            // 只留纵向滚动 + 自动换行（横向滚动条视觉噪音大，实测观感差）。
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
-            | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+            // snapkit M4：可编辑（上游只读）—— 识别结果常要改一两个字再用，「复制全文」复制改后的内容。
+            // snapkit O1：不自动换行、长行横向滚动 —— 窗口里看到的行就是截图里的行（自动折行会被误认成多了换行）。
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
+            | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN,
             0, 0, 0, 0, _hwnd, (IntPtr)IdEdit, instance, IntPtr.Zero);
         var copyButton = Native.CreateWindowEx(
             0, "BUTTON", "复制全文", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -318,6 +390,12 @@ public sealed class ResultTextWindow : IDisposable
         _captionClose = Native.CreateWindowEx(
             0, "BUTTON", "", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             0, 0, 0, 0, _hwnd, (IntPtr)IdCaptionClose, instance, IntPtr.Zero);
+        for (var i = 0; i < _formatButtons.Length; i++)
+        {
+            _formatButtons[i] = Native.CreateWindowEx(
+                0, "BUTTON", FormatLabels[i], WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+                0, 0, 0, 0, _hwnd, (IntPtr)(IdFormatPlain + i), instance, IntPtr.Zero);
+        }
 
         Native.SendMessageW(_title, WM_SETFONT, _titleFont, (IntPtr)1);
         Native.SendMessageW(_subtitle, WM_SETFONT, _smallFont, (IntPtr)1);
@@ -329,9 +407,78 @@ public sealed class ResultTextWindow : IDisposable
         // 晚赋值则 WndProc 里 self==null、LayoutClient 跳过、EDIT 保持 0×0 ——
         // 表现为「窗口弹出来了但没有任何内容」（实测反馈）。
         _active = this;
+        UpdateFormatButtons();
         Native.ShowWindow(_hwnd, SW_SHOW);
         Native.SetForegroundWindow(_hwnd);
         UpdateAutoCloseTimer();
+    }
+
+    /// <summary>有其他格式时显示格式切换，并重画选中态。</summary>
+    private void UpdateFormatButtons()
+    {
+        foreach (var button in _formatButtons)
+        {
+            if (button != IntPtr.Zero)
+            {
+                Native.ShowWindow(button, _texts.HasAlternatives ? SW_SHOW : 0 /* SW_HIDE */);
+                Native.InvalidateRect(button, IntPtr.Zero, true);
+            }
+        }
+    }
+
+    /// <summary>切换格式：正文换成该格式，复制到剪贴板，并记住选择（下次结果默认用它）。</summary>
+    private void SwitchFormat(ResultTextFormat format)
+    {
+        _format = format;
+        _fullText = Platform.Win32ClipboardService.ToCrLf(_texts.For(format));
+        Native.SetWindowTextW(_edit, _fullText);
+        UpdateFormatButtons();
+
+        try
+        {
+            _settings?.Write(SettingKeys.ResultTextFormat, ResultTexts.Raw(format));
+            _clipboard.Write(new ClipboardPayload((_copyPart ?? _texts).For(format)));
+            Native.SetWindowTextW(Native.GetDlgItem(_hwnd, IdCopy), "已复制 ✓");
+        }
+        catch
+        {
+            // 复制失败不影响切换显示。
+        }
+    }
+
+    /// <summary>记住窗口位置和大小（物理像素），下次在同一处打开。</summary>
+    private void SaveBounds()
+    {
+        if (_settings is null || _hwnd == IntPtr.Zero || !Native.GetWindowRect(_hwnd, out var r))
+        {
+            return;
+        }
+
+        try
+        {
+            _settings.Write(SettingKeys.ResultWindowBounds, $"{r.Left},{r.Top},{r.Right - r.Left},{r.Bottom - r.Top}");
+        }
+        catch
+        {
+            // 记不住位置不影响使用。
+        }
+    }
+
+    /// <summary>上次保存的位置大小；格式不对或已不在任何显示器上时返回 null。</summary>
+    private (int x, int y, int w, int h)? SavedBounds()
+    {
+        var raw = _settings?.Read(SettingKeys.ResultWindowBounds);
+        var parts = raw?.Split(',');
+        if (parts is not { Length: 4 }
+            || !int.TryParse(parts[0], out var x) || !int.TryParse(parts[1], out var y)
+            || !int.TryParse(parts[2], out var w) || !int.TryParse(parts[3], out var h)
+            || w < 200 || h < 150)
+        {
+            return null;
+        }
+
+        var rect = new Native.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
+        return Native.MonitorFromRect(ref rect, MONITOR_DEFAULTTONULL) == IntPtr.Zero ? null : (x, y, w, h);
     }
 
     /// <summary>
@@ -389,6 +536,16 @@ public sealed class ResultTextWindow : IDisposable
         var buttonY = clientHeight - bottomPad - buttonHeight;
         Native.MoveWindow(Native.GetDlgItem(_hwnd, IdClose), closeX, buttonY, closeWidth, buttonHeight, true);
         Native.MoveWindow(Native.GetDlgItem(_hwnd, IdCopy), copyX, buttonY, buttonWidth, buttonHeight, true);
+
+        // 底部左侧：格式切换 [纯文本][Markdown][表格]（分段按钮，紧挨着）。
+        var formatWidths = new[] { S(72), S(96), S(64) };
+        var formatHeight = S(32);
+        var formatX = pad;
+        for (var i = 0; i < _formatButtons.Length; i++)
+        {
+            Native.MoveWindow(_formatButtons[i], formatX, buttonY + (buttonHeight - formatHeight) / 2, formatWidths[i], formatHeight, true);
+            formatX += formatWidths[i];
+        }
     }
 
     private static (int x, int y, int w, int h) ComputePlacement()
@@ -407,7 +564,7 @@ public sealed class ResultTextWindow : IDisposable
             return (200, 160, 600, 560);
         }
 
-        const int width = 600;
+        const int width = 760;
         const int height = 560;
         var x = info.RcWork.Left + ((info.RcWork.Right - info.RcWork.Left) - width) / 2;
         var y = info.RcWork.Top + Math.Max(24, (info.RcWork.Bottom - info.RcWork.Top - height) / 5);
@@ -443,6 +600,24 @@ public sealed class ResultTextWindow : IDisposable
                     Y = unchecked((short)((long)lParam >> 16)),
                 };
 
+                // snapkit O2：四边四角可拖动改大小（上游客户区铺满整窗，边框的拖动区被盖掉了）。
+                if (Native.GetWindowRect(hwnd, out var edgeRect))
+                {
+                    var grip = (int)(8 * self._scale);
+                    var left = pt.X < edgeRect.Left + grip;
+                    var right = pt.X >= edgeRect.Right - grip;
+                    var top = pt.Y < edgeRect.Top + grip;
+                    var bottom = pt.Y >= edgeRect.Bottom - grip;
+                    if (top && left) return (IntPtr)HTTOPLEFT;
+                    if (top && right) return (IntPtr)HTTOPRIGHT;
+                    if (bottom && left) return (IntPtr)HTBOTTOMLEFT;
+                    if (bottom && right) return (IntPtr)HTBOTTOMRIGHT;
+                    if (left) return (IntPtr)HTLEFT;
+                    if (right) return (IntPtr)HTRIGHT;
+                    if (top) return (IntPtr)HTTOP;
+                    if (bottom) return (IntPtr)HTBOTTOM;
+                }
+
                 // 右上关闭按钮不参与拖动。
                 if (self._captionClose != IntPtr.Zero
                     && Native.GetWindowRect(self._captionClose, out var cr)
@@ -462,6 +637,26 @@ public sealed class ResultTextWindow : IDisposable
 
                 return (IntPtr)HTCLIENT;
             }
+
+            case WM_GETMINMAXINFO:
+                // 最小尺寸：按钮一排放得下、正文至少几行。
+                if (self is not null && lParam != IntPtr.Zero)
+                {
+                    var info = Marshal.PtrToStructure<Native.MINMAXINFO>(lParam);
+                    info.MinTrackSize = new Native.POINT { X = (int)(560 * self._scale), Y = (int)(300 * self._scale) };
+                    Marshal.StructureToPtr(info, lParam, false);
+                    return IntPtr.Zero;
+                }
+
+                break;
+
+            case WM_EXITSIZEMOVE:
+                if (self is not null && self._hwnd == hwnd)
+                {
+                    self.SaveBounds();
+                }
+
+                break;
 
             case WM_SIZE:
                 if (self is not null && self._hwnd == hwnd)
@@ -490,7 +685,7 @@ public sealed class ResultTextWindow : IDisposable
                 // 三个自绘按钮（复制全文 / 关闭 / 标题栏 ×）。
                 if (self is not null)
                 {
-                    DrawOwnerButton(lParam, self._scale);
+                    DrawOwnerButton(lParam, self._scale, self._format);
                     return (IntPtr)1;
                 }
 
@@ -515,11 +710,24 @@ public sealed class ResultTextWindow : IDisposable
                     break;
                 }
 
-                if (id == IdCopy)
+                // 用户开始编辑（获得焦点或内容变化）→ 取消自动关闭，免得改到一半窗口没了。
+                var notification = ((long)wParam >> 16) & 0xFFFF;
+                if (id == IdEdit && (notification == EN_SETFOCUS || notification == EN_CHANGE))
+                {
+                    Native.KillTimer(hwnd, AutoCloseTimerId);
+                    break;
+                }
+
+                if (id is >= IdFormatPlain and <= IdFormatTabbed)
+                {
+                    Native.KillTimer(hwnd, AutoCloseTimerId);
+                    self.SwitchFormat((ResultTextFormat)(id - IdFormatPlain));
+                }
+                else if (id == IdCopy)
                 {
                     try
                     {
-                        self._clipboard.Write(new ClipboardPayload(self._fullText));
+                        self._clipboard.Write(new ClipboardPayload(self.ReadEditText()));
                         Native.SetWindowTextW(Native.GetDlgItem(hwnd, IdCopy), "已复制 ✓");
                     }
                     catch
@@ -559,6 +767,7 @@ public sealed class ResultTextWindow : IDisposable
                     self._title = IntPtr.Zero;
                     self._subtitle = IntPtr.Zero;
                     self._captionClose = IntPtr.Zero;
+                    Array.Clear(self._formatButtons);
                 }
 
                 return IntPtr.Zero;
@@ -604,7 +813,7 @@ public sealed class ResultTextWindow : IDisposable
     }
 
     /// <summary>自绘按钮：朱砂主按钮 / 描边次按钮 / 无底 × 关闭。</summary>
-    private static void DrawOwnerButton(IntPtr lParam, double scale)
+    private static void DrawOwnerButton(IntPtr lParam, double scale, ResultTextFormat currentFormat)
     {
         var item = Marshal.PtrToStructure<Native.DrawItemStruct>(lParam);
         if (item.HDC == IntPtr.Zero)
@@ -639,6 +848,29 @@ public sealed class ResultTextWindow : IDisposable
                 pressed ? TaPalette.Cinnabar : TaPalette.MutedInk, 1.6f * (float)scale);
             graphics.DrawLine(pen, mid.X - arm, mid.Y - arm, mid.X + arm, mid.Y + arm);
             graphics.DrawLine(pen, mid.X + arm, mid.Y - arm, mid.X - arm, mid.Y + arm);
+            return;
+        }
+
+        if (id is >= IdFormatPlain and <= IdFormatTabbed)
+        {
+            // 分段按钮：选中的朱砂底白字，其余暖纸底墨字；外框发丝描边，连成一组。
+            var index = id - IdFormatPlain;
+            var selected = (int)currentFormat == index;
+            var segment = new RectangleF(rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+            using (var fill = new SolidBrush(selected ? TaPalette.Cinnabar : (pressed ? Color.FromArgb(255, 240, 233, 221) : TaPalette.Paper)))
+            {
+                graphics.FillRectangle(fill, segment);
+            }
+
+            using (var pen = new Pen(Color.FromArgb(selected ? 255 : 60, selected ? TaPalette.Cinnabar : TaPalette.Ink), 1f * (float)scale))
+            {
+                graphics.DrawRectangle(pen, segment.X, segment.Y, segment.Width, segment.Height);
+            }
+
+            using var segmentFont = new Font("Microsoft YaHei", 9.2f, selected ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+            using var segmentFormat = CenterFormat();
+            using var segmentBrush = new SolidBrush(selected ? Color.White : TaPalette.Ink);
+            graphics.DrawString(FormatLabels[index], segmentFont, segmentBrush, segment, segmentFormat);
             return;
         }
 
@@ -784,6 +1016,15 @@ public sealed class ResultTextWindow : IDisposable
         public static extern bool ShowWindow(IntPtr hwnd, int cmdShow);
 
         [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowTextW(IntPtr hwnd, [Out] char[] buffer, int maxCount);
+
+        [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hwnd);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -851,6 +1092,22 @@ public sealed class ResultTextWindow : IDisposable
 
         [DllImport("user32.dll")]
         public static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, bool erase);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MINMAXINFO
+        {
+            public POINT Reserved;
+            public POINT MaxSize;
+            public POINT MaxPosition;
+            public POINT MinTrackSize;
+            public POINT MaxTrackSize;
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);

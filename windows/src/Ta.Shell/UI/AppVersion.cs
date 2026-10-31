@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Ta.Shell.UI;
 
 /// <summary>
@@ -6,12 +8,12 @@ namespace Ta.Shell.UI;
 public static class AppVersion
 {
     /// <summary>
-    /// 当前版本。
+    /// 当前版本，形如 <c>v0.1.0</c>。
     ///
-    /// 对应 Mac 版 <c>AIScreenshotCore.version</c> 的定位。Windows 打包阶段
-    /// （移植参考文档 §15.3 阶段 8）应改为从程序集
-    /// <c>AssemblyInformationalVersion</c> 读取，那时把这里替换成一行反射即可，
-    /// 调用点不用改。
+    /// snapkit M6：从程序集 <c>AssemblyInformationalVersion</c> 读取，
+    /// 唯一来源是 <c>windows/Directory.Build.props</c> 的 <c>Version</c>。
     /// </summary>
-    public const string Current = "v1.0.0";
+    public static string Current { get; } = "v" + (
+        typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? "0.0.0");
 }

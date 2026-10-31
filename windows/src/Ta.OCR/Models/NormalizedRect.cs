@@ -95,6 +95,14 @@ public readonly record struct NormalizedRect
     }
 
     /// <summary>
+    /// 换算成**原点左上、Y 向下**的归一化矩形（snapkit M4：给 Ta.Translate 的译文回写渲染器用，
+    /// 它约定 bbox 为左上原点）。是 <see cref="FromImagePixels"/> 那次 Y 翻转的逆运算。
+    /// 直接把本类型的 X/Y 当左上坐标传过去，译文会画到上下颠倒的位置。
+    /// </summary>
+    public (double Left, double Top, double Width, double Height) ToTopLeft() =>
+        (X, 1 - (Y + Height), Width, Height);
+
+    /// <summary>
     /// 与另一个矩形求并集。用于把 WinRT 的**词级**矩形合成 Mac 的**行级** bbox。
     /// </summary>
     public NormalizedRect Union(NormalizedRect other)

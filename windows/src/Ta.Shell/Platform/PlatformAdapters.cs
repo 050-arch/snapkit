@@ -36,6 +36,38 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
     private bool _disposed;
 
     /// <summary>
+    /// 操作栏（对标微信）：标注工具 | 智能 | 撤销 / 文件 | 取消 / 完成。
+    /// 动作索引 = <see cref="CaptureQuickAction"/> 枚举值，完成时原样回传由 BeginAsync 映射。
+    ///
+    /// snapkit M3a：标注工具直接在选区上画（不再打开独立编辑器），标注随复制/保存/钉图一起输出。
+    /// 文字与表情工具在 M3b 加入（文字需要输入法，另起输入窗口）。
+    /// </summary>
+    private static readonly ToolbarItem[] ToolbarItems =
+    {
+        ToolbarItem.ForTool(AnnotationTool.Rectangle, ToolbarIcon.Rectangle, "矩形"),
+        ToolbarItem.ForTool(AnnotationTool.Ellipse, ToolbarIcon.Ellipse, "椭圆"),
+        ToolbarItem.ForTool(AnnotationTool.Arrow, ToolbarIcon.Arrow, "箭头"),
+        ToolbarItem.ForTool(AnnotationTool.Pen, ToolbarIcon.Pen, "画笔"),
+        ToolbarItem.ForTool(AnnotationTool.Mosaic, ToolbarIcon.Mosaic, "马赛克"),
+        ToolbarItem.ForTool(AnnotationTool.Text, ToolbarIcon.Text, "文字（Ctrl+Enter 完成输入）"),
+        ToolbarItem.ForTool(AnnotationTool.Emoji, ToolbarIcon.Emoji, "表情"),
+
+        new(ToolbarIcon.Translate, "翻译", (int)CaptureQuickAction.TranslateText, StartsGroup: true),
+        new(ToolbarIcon.ExtractText, "提取文字", (int)CaptureQuickAction.LocalOcr),
+        new(ToolbarIcon.AiVision, "AI 识图", (int)CaptureQuickAction.Multimodal),
+        new(ToolbarIcon.LongCapture, "长截图", (int)CaptureQuickAction.LongCapture),
+        new(ToolbarIcon.Record, "录屏（再按一次截图快捷键可结束）", (int)CaptureQuickAction.Record),
+        new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
+
+        new(ToolbarIcon.Undo, "撤销（Ctrl+Z）", ToolbarItem.UndoAction, StartsGroup: true),
+        new(ToolbarIcon.Save, "保存（Ctrl+S 直接存到 图片/snapkit）", (int)CaptureQuickAction.Save),
+        new(ToolbarIcon.Pin, "钉在屏幕上", (int)CaptureQuickAction.Pin),
+
+        new(ToolbarIcon.Cancel, "退出截图（Esc）", ToolbarItem.CancelAction, StartsGroup: true),
+        new(ToolbarIcon.Done, "完成（Enter / 双击）", (int)CaptureQuickAction.CopyImage),
+    };
+
+    /// <summary>
     /// 覆盖层工厂。<b>每次调用返回一个新实例</b> —— 见类注释。
     /// </summary>
     public static Func<ISelectionOverlay> Factory =>
@@ -86,28 +118,25 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             ExcludeSelfFromCapture = true,
             PresetSelection = request.PresetSelection,
 
-            // 操作栏动作表：标签顺序对应 Mac 版工具栏（CopyToolbarView）。
-            // 动作索引 = CaptureQuickAction 枚举值，完成时原样回传由下方映射。
-            ToolbarActions = request.ShowsActionToolbar
-                ? new (string Label, int Action)[]
-                  {
-                      ("复制", (int)CaptureQuickAction.CopyImage),
-                      ("贴图", (int)CaptureQuickAction.Pin),
-                      ("取字", (int)CaptureQuickAction.LocalOcr),
-                      ("识图", (int)CaptureQuickAction.Multimodal),
-                      ("翻译", (int)CaptureQuickAction.TranslateText),
-                      ("编辑", (int)CaptureQuickAction.Edit),
-                      ("保存", (int)CaptureQuickAction.Save),
-                      ("美化", (int)CaptureQuickAction.Beautify),
-                  }
-                : null,
+            // snapkit M1：在冻结帧上框选（对标微信），而不是盖在实时桌面上。
+            FrozenFrame = request.FrozenDisplayImage,
+
+            // snapkit M2：悬停吸附窗口、单击选中整窗。
+            SnapTargets = Task.Run(EnumerateSnapTargets),
+
+            ToolbarItems = request.ShowsActionToolbar ? ToolbarItems : null,
+            QuickSaveAction = (int)CaptureQuickAction.QuickSave,
+            AnnotationRenderer = RenderAnnotations,
         });
 
         OverlayOutcome outcome;
         try
         {
             // SelectionOverlay 自己跑消息循环，ShowAsync 不阻塞调用方线程。
-            outcome = await _overlay.ShowAsync(cancellationToken);
+            // ShowAsync 在覆盖层 ShowWindow 之后才返回 Task，此刻即「用户可见」。
+            var pending = _overlay.ShowAsync(cancellationToken);
+            Ta.Shell.Orchestration.CaptureLatency.MarkOverlayShown();
+            outcome = await pending;
         }
         catch (OperationCanceledException)
         {
@@ -136,7 +165,35 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             $"[toolbar] outcome 动作索引={outcome.ToolbarActionIndex?.ToString() ?? "null"} "
             + $"映射={selectedAction?.ToString() ?? "null"}");
 
-        return SelectionResult.Selected(outcome.Selection, selectedAction, trigger);
+        return SelectionResult.Selected(outcome.Selection, selectedAction, trigger, outcome.Annotations);
+    }
+
+    /// <summary>
+    /// 覆盖层的标注渲染器：Ta 现有的配方渲染器（snapkit M3a）。最终输出也用它（CaptureCoordinator），
+    /// 覆盖层上看到的与复制/保存的图逐像素一致。
+    /// </summary>
+    internal static Ta.Core.Imaging.RgbaBitmap RenderAnnotations(
+        Ta.Core.Imaging.RgbaBitmap source,
+        IReadOnlyList<Ta.Core.Agent.AnnotationOperation> annotations) =>
+        new Ta.Annotation.TaAgentAnnotationRenderer().Render(source, cropRect: null, annotations);
+
+    /// <summary>
+    /// 吸附目标：所有可见的普通顶层窗口（屏幕坐标，Z 序从上到下）。
+    ///
+    /// 与上游 Mac 版的差异：Mac 只吸附前台应用的窗口；微信截图吸附鼠标下的任意窗口，
+    /// 这里按微信来 —— 前台进程传 null，<see cref="Ta.Capture.Win32.WindowSnapSnapshotPolicy"/>
+    /// 即放行全部。排除本进程自己的窗口（托盘弹层、结果条等）。
+    /// </summary>
+    private static IReadOnlyList<PixelRect> EnumerateSnapTargets()
+    {
+        var self = Environment.ProcessId;
+        return Ta.Capture.Win32.WindowEnumerator.Enumerate()
+            .Where(w => w.ProcessId != self
+                        && Ta.Capture.Win32.WindowSnapTargetFilter.PassesFilters(w, frontmostProcessId: null))
+            .Select(w => new PixelRect(
+                (int)Math.Round(w.Frame.MinX), (int)Math.Round(w.Frame.MinY),
+                (int)Math.Round(w.Frame.MinX + w.Frame.Width), (int)Math.Round(w.Frame.MinY + w.Frame.Height)))
+            .ToList();
     }
 
     public void Dismiss()

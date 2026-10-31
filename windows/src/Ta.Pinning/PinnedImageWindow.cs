@@ -26,6 +26,19 @@ public sealed class PinnedImageOptions
 
     /// <summary>是否把本进程声明为 per-monitor-v2 DPI 感知。多屏不同缩放下必须为 true。</summary>
     public bool EnablePerMonitorDpi { get; init; } = true;
+
+    /// <summary>
+    /// 右键菜单“保存图片…”（snapkit M4）的实现，由应用层注入（另存为对话框 + 编码）。
+    /// 参数是钉图当前（裁剪后）图像的拷贝。在钉图宿主线程上调用。
+    /// </summary>
+    public Action<Ta.Core.Imaging.RgbaBitmap>? SaveImage { get; init; }
+
+    /// <summary>
+    /// 右键菜单“标注…”（snapkit M4b）的实现，由应用层注入（模态标注编辑器）。
+    /// 参数是钉图当前（裁剪后）图像的拷贝；返回标注后的图像，null 表示取消。
+    /// 在一条独立的 STA 线程上调用，不阻塞钉图宿主线程。
+    /// </summary>
+    public Func<Ta.Core.Imaging.RgbaBitmap, Ta.Core.Imaging.RgbaBitmap?>? AnnotateImage { get; init; }
 }
 
 /// <summary>
@@ -547,6 +560,14 @@ internal sealed class PinnedImageWindow : IDisposable
             case PinCommand.CopyImage:
                 // 对应 Mac: onCopy（:166-172）—— 把当前（裁剪后）图像写进剪贴板。
                 _host.CopyImageToClipboard(this);
+                return;
+
+            case PinCommand.SaveImage:
+                _host.SaveImage(this);
+                return;
+
+            case PinCommand.Annotate:
+                _host.AnnotateImage(this);
                 return;
 
             case PinCommand.BeginCrop:

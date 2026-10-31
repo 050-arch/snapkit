@@ -51,9 +51,11 @@ internal static class Native
     public const uint WM_ERASEBKGND = 0x0014;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_KEYDOWN = 0x0100;
+    public const uint WM_KEYUP = 0x0101;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_QUIT = 0x0012;
     public const uint QS_ALLINPUT = 0x04FF;
@@ -65,11 +67,22 @@ internal static class Native
     public const uint WM_APP_CANCEL = WM_APP + 1;
     public const uint WM_APP_ENTER = WM_APP + 2;
 
+    // snapkit M2：钩子线程 → 窗口线程的按键（wParam = 虚拟键码），以及吸附目标就绪通知。
+    public const uint WM_APP_KEY = WM_APP + 3;
+    public const uint WM_APP_SNAP = WM_APP + 4;
+
     // RegisterClassEx 的"类已存在"错误码 —— 复用静态类名时属预期。
     public const int ERROR_CLASS_ALREADY_EXISTS = 1410;
 
     // ── 光标与视觉常量（对齐 Mac 版 SelectionOverlayView.swift）────
     public const nint IDC_CROSS = 32515;
+    public const nint IDC_ARROW = 32512;
+    public const nint IDC_IBEAM = 32513;
+    public const nint IDC_SIZENWSE = 32642;
+    public const nint IDC_SIZENESW = 32643;
+    public const nint IDC_SIZEWE = 32644;
+    public const nint IDC_SIZENS = 32645;
+    public const nint IDC_SIZEALL = 32646;
     public const uint AccentColorRef = 0x00FF8000;     // COLORREF = 0x00BBGGRR → #0080FF
     public const int MinSelectionSize = 4;             // Mac: 最小选区 4×4 pt
     public const int DragThreshold = 3;                // Mac: 拖拽阈值 3 pt
@@ -332,4 +345,197 @@ internal static class Native
 
     [DllImport(User32)]
     public static extern bool EndPaint(IntPtr hWnd, in PAINTSTRUCT lpPaint);
+
+    // ── 冻结帧背景（snapkit M1）──────────────────────────────────
+    public const uint SRCCOPY = 0x00CC_0020;
+    public const int HALFTONE = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [DllImport(User32)]
+    public static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport(User32)]
+    public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int width, int height);
+
+    [DllImport(Gdi32)]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateDIBSection(
+        IntPtr hdc, ref BITMAPINFOHEADER header, uint usage, out IntPtr bits, IntPtr section, uint offset);
+
+    [DllImport(Gdi32)]
+    public static extern bool BitBlt(
+        IntPtr dest, int x, int y, int width, int height, IntPtr src, int srcX, int srcY, uint rop);
+
+    [DllImport(Gdi32)]
+    public static extern bool StretchBlt(
+        IntPtr dest, int x, int y, int width, int height,
+        IntPtr src, int srcX, int srcY, int srcWidth, int srcHeight, uint rop);
+
+    [DllImport(Gdi32)]
+    public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+    public const int COLORONCOLOR = 3;
+
+    // ── 文字输入框（snapkit M3b）────────────────────────────────────
+    public const uint WS_CHILD = 0x4000_0000;
+    public const uint WS_VISIBLE = 0x1000_0000;
+    public const uint WS_BORDER = 0x0080_0000;
+    public const uint ES_MULTILINE = 0x0004;
+    public const uint ES_AUTOVSCROLL = 0x0040;
+    public const uint ES_AUTOHSCROLL = 0x0080;
+    public const uint ES_WANTRETURN = 0x1000;
+    public const int SW_SHOW = 5;
+    public const int GWLP_WNDPROC = -4;
+    public const uint WM_SETFONT = 0x0030;
+    public const uint WM_CHAR = 0x0102;
+    public const uint WM_COMMAND = 0x0111;
+    public const uint WM_CTLCOLOREDIT = 0x0133;
+    public const uint EM_SETMARGINS = 0x00D3;
+    public const int EC_LEFTMARGIN = 0x0001;
+    public const int EC_RIGHTMARGIN = 0x0002;
+    public const int EN_CHANGE = 0x0300;
+    public const int VK_DELETE = 0x2E;
+    public const int VK_BACK = 0x08;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE
+    {
+        public int cx;
+        public int cy;
+    }
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport(User32)]
+    public static extern IntPtr CallWindowProcW(IntPtr previous, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport(User32)]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport(User32)]
+    public static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport(User32)]
+    public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport(User32, CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextW(IntPtr hWnd, [Out] char[] buffer, int maxCount);
+
+    [DllImport(Gdi32, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFontW(
+        int height, int width, int escapement, int orientation, int weight,
+        uint italic, uint underline, uint strikeOut, uint charSet, uint outPrecision,
+        uint clipPrecision, uint quality, uint pitchAndFamily, string faceName);
+
+    [DllImport(Gdi32)]
+    public static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport(Gdi32)]
+    public static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport(Gdi32)]
+    public static extern uint SetBkColor(IntPtr hdc, uint color);
+
+    [DllImport(Gdi32, CharSet = CharSet.Unicode)]
+    public static extern bool GetTextExtentPoint32W(IntPtr hdc, string text, int length, out SIZE size);
+
+    // ── 修饰键（snapkit M3a：Ctrl+Z 撤销）──────────────────────────
+    public const int VK_CONTROL = 0x11;
+
+    [DllImport(User32)]
+    public static extern short GetAsyncKeyState(int vk);
+
+    public static bool IsKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    // ── 剪贴板（snapkit M2：按 C 复制取色值）──────────────────────
+    public const uint CF_UNICODETEXT = 13;
+    public const uint GMEM_MOVEABLE = 0x0002;
+
+    [DllImport(User32, SetLastError = true)]
+    public static extern bool OpenClipboard(IntPtr owner);
+
+    [DllImport(User32)]
+    public static extern bool EmptyClipboard();
+
+    [DllImport(User32)]
+    public static extern IntPtr SetClipboardData(uint format, IntPtr data);
+
+    [DllImport(User32)]
+    public static extern bool CloseClipboard();
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalLock(IntPtr memory);
+
+    [DllImport(Kernel32)]
+    public static extern bool GlobalUnlock(IntPtr memory);
+
+    [DllImport(Kernel32)]
+    public static extern IntPtr GlobalFree(IntPtr memory);
+
+    /// <summary>把文本放进剪贴板。失败返回 false，不抛异常。</summary>
+    public static bool SetClipboardText(IntPtr owner, string text)
+    {
+        if (!OpenClipboard(owner))
+        {
+            return false;
+        }
+
+        try
+        {
+            EmptyClipboard();
+            var bytes = (text.Length + 1) * 2;
+            var memory = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes);
+            if (memory == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            var target = GlobalLock(memory);
+            Marshal.Copy(text.ToCharArray(), 0, target, text.Length);
+            Marshal.WriteInt16(target, text.Length * 2, 0);
+            GlobalUnlock(memory);
+
+            if (SetClipboardData(CF_UNICODETEXT, memory) == IntPtr.Zero)
+            {
+                GlobalFree(memory);
+                return false;
+            }
+
+            return true;
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
 }

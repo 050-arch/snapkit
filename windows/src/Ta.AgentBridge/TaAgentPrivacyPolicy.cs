@@ -133,8 +133,8 @@ public sealed record TaAgentPrivacyPolicy
         {
             return new AgentErrorPayload(
                 AgentErrorCode.TargetBlockedByPrivacyPolicy,
-                "拓的 Agent 调用已关闭。",
-                "打开拓 → 设置 → Agent 与自动化后启用。");
+                "snapkit 的 Agent 调用已关闭。",
+                "打开 snapkit → 设置 → Agent 与自动化后启用。");
         }
 
         if (!AutomaticCaptureAllowed)
@@ -142,7 +142,7 @@ public sealed record TaAgentPrivacyPolicy
             return new AgentErrorPayload(
                 AgentErrorCode.TargetBlockedByPrivacyPolicy,
                 "Agent 自动截图已关闭。",
-                "可在拓的 Agent 与自动化设置中启用。");
+                "可在 snapkit 的 Agent 与自动化设置中启用。");
         }
 
         var visible = visibleBundleIdentifiers.Select(id => id.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
@@ -158,7 +158,7 @@ public sealed record TaAgentPrivacyPolicy
             return new AgentErrorPayload(
                 AgentErrorCode.TargetBlockedByPrivacyPolicy,
                 "目标 App 已被 Agent 截图隐私策略阻止。",
-                "如确有需要，请在拓的隐私 App 黑名单中调整。");
+                "如确有需要，请在 snapkit 的隐私 App 黑名单中调整。");
         }
 
         return null;

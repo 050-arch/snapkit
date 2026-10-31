@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    snapkit M6: shared assembly metadata for every project under windows/.
+    The version is the single source for the tray "about" line (AppVersion.Current)
+    and for the portable ZIP name produced by tools/publish.ps1.
+  -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Product>snapkit</Product>
+    <Company>snapkit</Company>
+    <Copyright>Copyright (c) 2026 snapkit contributors. Based on kangarooking/Ta (MIT).</Copyright>
+    <!-- Keep InformationalVersion as plain "0.1.0" instead of "0.1.0+<git sha>". -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

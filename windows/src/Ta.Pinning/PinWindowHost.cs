@@ -434,6 +434,76 @@ internal sealed class PinWindowHost : IDisposable
     }
 
     /// <summary>
+    /// 保存钉图当前（裁剪后）的图像（snapkit M4）。交给宿主注入的 <see cref="PinnedImageOptions.SaveImage"/>
+    /// （另存为对话框 + 编码由应用层负责）；没有注入时什么也不做。传出去的是一份拷贝，归调用方所有。
+    /// </summary>
+    internal void SaveImage(PinnedImageWindow window)
+    {
+        if (_options.SaveImage is not { } save)
+        {
+            return;
+        }
+
+        var rect = window.State.EffectiveImageRect;
+        var image = window.Source;
+        var copy = image.Crop(rect.Left, rect.Top, rect.Width, rect.Height);
+
+        try
+        {
+            save(copy);
+        }
+        catch (Exception)
+        {
+            // 保存失败（取消、磁盘满等）不影响钉图本身。
+        }
+    }
+
+    /// <summary>标注完成、需要用新图原位替换钉图（snapkit M4b）。在编辑器线程上触发。</summary>
+    internal event Action<PinnedImageWindow, RgbaBitmap, RgbaBitmap>? AnnotationCompleted;
+
+    /// <summary>
+    /// 在钉图上标注（snapkit M4b）。编辑器是模态窗口，放在独立 STA 线程上跑，
+    /// 钉图宿主线程照常处理其他钉图。完成后由控制器原位替换（见 <see cref="AnnotationCompleted"/>）。
+    /// </summary>
+    internal void AnnotateImage(PinnedImageWindow window)
+    {
+        if (_options.AnnotateImage is not { } annotate)
+        {
+            return;
+        }
+
+        var rect = window.State.EffectiveImageRect;
+        var copy = window.Source.Crop(rect.Left, rect.Top, rect.Width, rect.Height);
+
+        var thread = new Thread(() =>
+        {
+            RgbaBitmap? result = null;
+            try
+            {
+                result = annotate(copy);
+            }
+            catch (Exception)
+            {
+                // 编辑器异常不影响钉图本身。
+            }
+
+            if (result is not null)
+            {
+                AnnotationCompleted?.Invoke(window, copy, result);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "snapkit pin annotation",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    /// <summary>在宿主线程上关闭指定钉图。</summary>
+    internal Task CloseWindowAsync(PinnedImageWindow window) => InvokeAsync(window.Close);
+
+    /// <summary>
     /// 把钉图当前（裁剪后）的图像写进剪贴板。对应 Mac 的 onCopy（:166-172）。
     /// 必须在宿主线程调用 —— OpenClipboard 的属主窗口在这里。
     /// </summary>
@@ -502,6 +572,12 @@ internal sealed class PinWindowHost : IDisposable
                 (ushort)(PinMenuSpec.CommandIdBase + (int)item.Command)));
         }
 
+        // snapkit M4：Esc 也关闭钉图（与 w 等价，对标微信/Snipaste 的习惯）。
+        entries.Add(new PinInterop.ACCEL(
+            PinInterop.FVIRTKEY | PinInterop.FNOINVERT,
+            PinInterop.VK_ESCAPE,
+            (ushort)(PinMenuSpec.CommandIdBase + (int)PinCommand.ClosePin)));
+
         return entries.Count == 0
             ? IntPtr.Zero
             : PinInterop.CreateAcceleratorTable(entries.ToArray(), entries.Count);
@@ -510,6 +586,7 @@ internal sealed class PinWindowHost : IDisposable
     private static ushort KeyEquivalentToVirtualKey(string keyEquivalent) => keyEquivalent switch
     {
         "c" => PinInterop.VK_C,
+        "s" => PinInterop.VK_S,
         "w" => PinInterop.VK_W,
         "0" => PinInterop.VK_0,
         "[" => PinInterop.VK_OEM_4,

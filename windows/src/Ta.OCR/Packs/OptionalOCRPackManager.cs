@@ -1052,9 +1052,9 @@ public sealed class OptionalOCRPackManager
         var root = options?.ApplicationSupportRoot
             ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "AI Screenshot");
+                "snapkit");
 
-        // :571-575 —— ⚠️ 目录名是 "AI Screenshot"（与 socket 路径用的 "Ta" 不同，参考文档 §9.7 末尾）。
+        // :571-575 —— snapkit：目录名由上游的 "AI Screenshot" 改为 "snapkit"，与上游 Ta 的数据隔离。
         return Path.Combine(root, "OCRPacks", engine.RawValue());
     }
 

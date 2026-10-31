@@ -36,8 +36,14 @@ public enum HotKeyModifiers
 /// <param name="KeyLabel">键面显示文本，如 <c>1</c>、<c>F5</c>、<c>Page Up</c>。</param>
 public readonly record struct HotKeyShortcut(ushort VirtualKey, HotKeyModifiers Modifiers, string KeyLabel)
 {
+    /// <summary>未设置（VK 为 0，不注册）。与 <c>Ta.HotKeys.HotKeyShortcut.Unassigned</c> 同义。</summary>
+    public static HotKeyShortcut Unassigned { get; } = new(0, HotKeyModifiers.None, string.Empty);
+
+    /// <summary>是否未设置。</summary>
+    public bool IsUnassigned => VirtualKey == 0;
+
     /// <summary>
-    /// Windows 风格显示文本，如 <c>Ctrl+Alt+Shift+1</c>。
+    /// Windows 风格显示文本，如 <c>Ctrl+Alt+Shift+1</c>；未设置时为「未设置」。
     /// 修饰键顺序照抄 Mac 版 displayText 的相对次序（⌃⇧⌥⌘ → Ctrl,Shift,Alt,Win），
     /// 只是把符号换成 Windows 用户熟悉的单词。
     /// </summary>
@@ -45,6 +51,11 @@ public readonly record struct HotKeyShortcut(ushort VirtualKey, HotKeyModifiers 
     {
         get
         {
+            if (IsUnassigned)
+            {
+                return "未设置";
+            }
+
             var parts = new List<string>(4);
             if (Modifiers.HasFlag(HotKeyModifiers.Control))
             {
@@ -180,23 +191,14 @@ public static class GlobalHotKeyActions
     };
 
     /// <summary>
-    /// 默认快捷键。Mac 版统一用 <c>cmd|option|shift + 数字 1..6</c>（参考文档 §4.2，
-    /// **无 control**）；Windows 上对应 <c>Win|Alt|Shift</c>。
+    /// 默认快捷键。snapkit：像微信截图一样只占一个键 —— 「通用截图」= Alt+A，
+    /// 框选后在工具栏里选功能；其余动作默认未设置。必须与
+    /// <c>Ta.HotKeys.GlobalHotKeyActions.DefaultShortcut</c>（主程序实际注册的键）一致。
     /// </summary>
-    public static HotKeyShortcut DefaultShortcut(GlobalHotKeyAction action)
-    {
-        const HotKeyModifiers modifiers = HotKeyModifiers.Win | HotKeyModifiers.Alt | HotKeyModifiers.Shift;
-        return action switch
-        {
-            GlobalHotKeyAction.IntelligentCapture => new HotKeyShortcut(0x31, modifiers, "1"),
-            GlobalHotKeyAction.InteractiveCapture => new HotKeyShortcut(0x32, modifiers, "2"),
-            GlobalHotKeyAction.ImageCapture => new HotKeyShortcut(0x33, modifiers, "3"),
-            GlobalHotKeyAction.PinCapture => new HotKeyShortcut(0x34, modifiers, "4"),
-            GlobalHotKeyAction.LongCapture => new HotKeyShortcut(0x35, modifiers, "5"),
-            GlobalHotKeyAction.TranslationCapture => new HotKeyShortcut(0x36, modifiers, "6"),
-            _ => new HotKeyShortcut(0x32, modifiers, "2"),
-        };
-    }
+    public static HotKeyShortcut DefaultShortcut(GlobalHotKeyAction action) =>
+        action == GlobalHotKeyAction.InteractiveCapture
+            ? new HotKeyShortcut(0x41, HotKeyModifiers.Alt, "A")
+            : HotKeyShortcut.Unassigned;
 }
 
 /// <summary>

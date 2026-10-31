@@ -116,9 +116,12 @@ internal sealed class GdiFont : IDisposable
         {
             surface.ClearWhite();
 
-            // 文字画在遮罩原点 + (2, 2+Ascent)：留 2px 边距容纳上升部/下降部。
+            // snapkit O2：TextOutW 默认 TA_TOP —— y 是字符格的**顶**，不是基线。上游把 y 设成 2+Ascent，
+            // 字整体下移一个 Ascent，大半落到遮罩外，只剩一截字顶画在基线下方（实测原位翻译“像马赛克”）。
+            // 现在在遮罩顶部留 2px 画字，遮罩第 2 行对应目标的 baselineY - Ascent。
             const int originX = 2;
-            var originY = 2 + (int)Math.Ceiling(Ascent);
+            const int originY = 2;
+            var ascent = (int)Math.Round(Ascent);
 
             var previous = NativeMethods.SelectObject(surface.Dc, _handle);
             NativeMethods.SetTextColor(surface.Dc, 0x00000000u);
@@ -126,8 +129,8 @@ internal sealed class GdiFont : IDisposable
             NativeMethods.TextOutW(surface.Dc, originX, originY, text, text.Length);
             NativeMethods.SelectObject(surface.Dc, previous);
 
-            // 遮罩像素 (mx,my) → 目标像素 (x + mx - originX, baselineY + my - originY)
-            surface.BlendInto(target, x - originX, baselineY - originY, color);
+            // 遮罩像素 (mx,my) → 目标像素 (x + mx - originX, baselineY - Ascent + my - originY)
+            surface.BlendInto(target, x - originX, baselineY - ascent - originY, color);
         }
         finally
         {

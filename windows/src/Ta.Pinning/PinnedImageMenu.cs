@@ -24,6 +24,12 @@ public enum PinCommand
     GroupVisiblePins,
     HideGroup,
     ClosePin,
+
+    /// <summary>保存图片（snapkit M4）。放在最后，不改变上游各命令的 ID。</summary>
+    SaveImage,
+
+    /// <summary>在钉图上标注（snapkit M4b）：打开标注编辑器，完成后原位替换钉图。</summary>
+    Annotate,
 }
 
 /// <summary>一个菜单项。对应 Mac 的 NSMenuItem（标题 + 键等价 + 勾选态）。</summary>
@@ -70,6 +76,8 @@ public static class PinMenuSpec
     public static IReadOnlyList<PinMenuItem> Items { get; } = new PinMenuItem[]
     {
         new(PinCommand.CopyImage, "复制图片", "c"),
+        new(PinCommand.SaveImage, "保存图片…", "s"), // snapkit M4
+        new(PinCommand.Annotate, "标注…", "e"), // snapkit M4b
         new(PinCommand.BeginCrop, "裁剪…"),
         new(PinCommand.ResetCrop, "重置裁剪"),
         new(PinCommand.RotateLeft, "向左旋转", "["),

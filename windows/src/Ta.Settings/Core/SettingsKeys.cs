@@ -6,7 +6,7 @@ namespace Ta.Settings.Core;
 /// 逐行对应 macOS <c>UserDefaults</c>（参考文档 §10.6「全部 UserDefaults Key」）。
 /// ⚠️ 键名字符串必须与 §10.6 完全一致，否则读不到 Mac 版落盘的数据。
 /// Windows 上的存储位置由 <see cref="ISettingsStore"/> 的实现决定
-/// （默认 JSON 文件 <c>%LOCALAPPDATA%\Ta\settings.json</c>）。
+/// （默认 JSON 文件 <c>%LOCALAPPDATA%\snapkit\settings.json</c>）。
 /// </summary>
 public static class SettingsKeys
 {
@@ -23,6 +23,14 @@ public static class SettingsKeys
 
     /// <summary>是否保存截图历史，默认 false。</summary>
     public const string SaveHistory = "saveHistory";
+
+    // ---- 录屏（snapkit V2c）----
+
+    /// <summary>录屏时录电脑声音，默认 **true**。</summary>
+    public const string RecordSystemAudio = "recordSystemAudio";
+
+    /// <summary>录屏时录麦克风，默认 **false**。</summary>
+    public const string RecordMicrophone = "recordMicrophone";
 
     // ---- 识别 ----
 
@@ -49,6 +57,9 @@ public static class SettingsKeys
 
     /// <summary>DeepSeek-OCR-2 输出格式，默认 <c>plainText</c>。</summary>
     public const string DeepSeekOcrPromptMode = "deepSeekOCRPromptMode";
+
+    /// <summary>snapkit O1：OXR 文档模式的服务地址（例如 <c>http://127.0.0.1:8000/api/v1</c>），默认空。</summary>
+    public const string OxrBaseUrl = "oxrBaseURL";
 
     /// <summary>OCR 增强包目录地址（设置时必须 https）。</summary>
     public const string OcrPackCatalogUrl = "ocrPackCatalogURL";
@@ -133,6 +144,12 @@ public static class SettingsDefaults
 
     /// <summary>结果条时长步进。</summary>
     public const double ResultBarDurationStep = 0.5;
+
+    /// <summary>录屏录电脑声音默认 **true**。</summary>
+    public const bool RecordSystemAudio = true;
+
+    /// <summary>录屏录麦克风默认 **false**。</summary>
+    public const bool RecordMicrophone = false;
 
     /// <summary>自动合并疑似断行默认 **false**。</summary>
     public const bool MergeWrappedLines = false;

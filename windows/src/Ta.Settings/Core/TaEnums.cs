@@ -130,6 +130,9 @@ public enum OcrEngine
 
     /// <summary>deepSeekOCR2 —— DeepSeek-OCR-2（最新）。</summary>
     DeepSeekOcr2,
+
+    /// <summary>oxr —— snapkit O1：OXR 文档模式（上传到 OXR 服务）。</summary>
+    Oxr,
 }
 
 /// <summary><see cref="OcrEngine"/> 的 rawValue、显示名与派生属性。</summary>
@@ -142,6 +145,7 @@ public static class OcrEngines
         OcrEngine.RapidOcr,
         OcrEngine.PaddleOcr,
         OcrEngine.DeepSeekOcr2,
+        OcrEngine.Oxr,
     };
 
     /// <summary>rawValue。</summary>
@@ -151,6 +155,7 @@ public static class OcrEngines
         OcrEngine.RapidOcr => "rapidOCR",
         OcrEngine.PaddleOcr => "paddleOCR",
         OcrEngine.DeepSeekOcr2 => "deepSeekOCR2",
+        OcrEngine.Oxr => "oxr",
         _ => "appleVision",
     };
 
@@ -160,21 +165,23 @@ public static class OcrEngines
         "rapidOCR" => OcrEngine.RapidOcr,
         "paddleOCR" => OcrEngine.PaddleOcr,
         "deepSeekOCR2" => OcrEngine.DeepSeekOcr2,
+        "oxr" => OcrEngine.Oxr,
         _ => OcrEngine.AppleVision,
     };
 
-    /// <summary>显示名（CaptureModels.swift:45-48）。</summary>
+    /// <summary>显示名（CaptureModels.swift:45-48）。snapkit O1：内置引擎是 PaddleOCR。</summary>
     public static string DisplayName(OcrEngine engine) => engine switch
     {
-        OcrEngine.AppleVision => "Apple Vision（内置）",
+        OcrEngine.AppleVision => "本地识别（内置 PaddleOCR，推荐）",
         OcrEngine.RapidOcr => "RapidOCR 增强包",
         OcrEngine.PaddleOcr => "PaddleOCR 增强包",
         OcrEngine.DeepSeekOcr2 => "DeepSeek-OCR-2（最新）",
-        _ => "Apple Vision（内置）",
+        OcrEngine.Oxr => "OXR 文档模式（上传图片）",
+        _ => "本地识别（内置 PaddleOCR，推荐）",
     };
 
-    /// <summary>是否本机引擎（除 DeepSeek-OCR-2 外都是本机）。</summary>
-    public static bool IsLocalEngine(OcrEngine engine) => engine != OcrEngine.DeepSeekOcr2;
+    /// <summary>是否本机引擎（DeepSeek-OCR-2 和 OXR 文档模式会上传图片）。</summary>
+    public static bool IsLocalEngine(OcrEngine engine) => engine is not (OcrEngine.DeepSeekOcr2 or OcrEngine.Oxr);
 
     /// <summary>是否使用可选增强包。</summary>
     public static bool UsesOptionalPack(OcrEngine engine) => engine is OcrEngine.RapidOcr or OcrEngine.PaddleOcr;
@@ -309,13 +316,13 @@ public static class TranslationModes
         _ => TranslationMode.TextOnly,
     };
 
-    /// <summary>显示名（TranslationModels.swift:7-9）。</summary>
+    /// <summary>显示名（TranslationModels.swift:7-9；snapkit O2 写明每种方式会出现什么）。</summary>
     public static string DisplayName(TranslationMode mode) => mode switch
     {
-        TranslationMode.TextOnly => "翻译文字并复制",
-        TranslationMode.FullImage => "全文翻译图片",
-        TranslationMode.BilingualImage => "双语翻译图片",
-        _ => "翻译文字并复制",
+        TranslationMode.TextOnly => "翻译文字并复制（推荐）",
+        TranslationMode.FullImage => "原位翻译：译文盖在原图上",
+        TranslationMode.BilingualImage => "双语图片：原图下方附译文",
+        _ => "翻译文字并复制（推荐）",
     };
 }
 
@@ -493,7 +500,7 @@ public static class AgentCloudPolicies
     public static string Description(AgentCloudPolicy policy) => policy switch
     {
         AgentCloudPolicy.Auto => "本地截图和 OCR 留在设备上；识图、翻译或 DeepSeek OCR 等模型能力按任务使用云端。调用方仍可用 cloud=deny 强制本地。",
-        AgentCloudPolicy.Allow => "允许 Agent 使用你已经在拓中配置的云端模型。每次调用仍会写入是否上云的审计标记。",
+        AgentCloudPolicy.Allow => "允许 Agent 使用你已经在 snapkit 中配置的云端模型。每次调用仍会写入是否上云的审计标记。",
         AgentCloudPolicy.Deny => "所有需要上传图片或文字的 Agent 调用都会被拒绝，只保留本地截图和本地 OCR。",
         _ => string.Empty,
     };

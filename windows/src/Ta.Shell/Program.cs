@@ -72,7 +72,7 @@ internal static class Program
         // ── 单实例：第二个实例把参数转发给首实例后退出 ─────────────────────
         // 设置窗/欢迎窗（独立进程）的「开始截图」等操作会以 --capture-* 拉起
         // Ta.Shell.exe；没有互斥的话每次都跑出一个新托盘。
-        using (var mutex = new Mutex(initiallyOwned: true, @"Local\Ta.Shell.SingleInstance", out var createdNew))
+        using (var mutex = new Mutex(initiallyOwned: true, @"Local\snapkit.Shell.SingleInstance", out var createdNew))
         {
             if (!createdNew)
             {
@@ -238,14 +238,41 @@ internal static class Program
         var ocrSettingStore = new SettingsOcrSettingStore(settings);
         var ocrCore = new Ta.OCR.ConfiguredOCRService(
             ocrSettingStore,
-            cloudRecognizer: new DeepSeekCloudOcrRecognizer(settings));
+            cloudRecognizer: new DeepSeekCloudOcrRecognizer(settings),
+            documentRecognizer: new OxrCloudOcrRecognizer(settings, secrets));
         var ocr = new ConfiguredOcrServiceAdapter(ocrCore, ocrSettingStore);
 
         var multimodal = new ProviderMultimodalService(catalog, settings);
         var translation = new ProviderTranslationService(catalog, settings);
 
         var editor = new InlineAnnotationEditor();
-        using var pins = new PinControllerAdapter();
+        // snapkit M4：钉图右键菜单“保存图片…”走与截图“保存”同一个另存为流程。
+        using var pins = new PinControllerAdapter(new Ta.Pinning.PinnedImageController(new Ta.Pinning.PinnedImageOptions
+        {
+            SaveImage = image => exporter.SaveAsync(image, "snapkit-pin").GetAwaiter().GetResult(),
+            // snapkit M4b：钉图右键“标注…”打开同一个标注编辑器；任一完成动作都用结果原位替换钉图，
+            // 复制 / 保存照常执行。Esc 取消则钉图不变。
+            AnnotateImage = image =>
+            {
+                RgbaBitmap? annotated = null;
+                editor.OpenAsync(image, new Ta.Core.Capture.CaptureSelection(), (action, result) =>
+                {
+                    annotated = result;
+                    switch (action)
+                    {
+                        case AnnotationEditAction.Copy:
+                            clipboard.Write(new ClipboardPayload(encoder.EncodePng(result)));
+                            break;
+                        case AnnotationEditAction.Save:
+                            exporter.SaveAsync(result, "snapkit-pin").GetAwaiter().GetResult();
+                            break;
+                    }
+
+                    return true;
+                }).GetAwaiter().GetResult();
+                return annotated;
+            },
+        }));
         using var longSession = new LongCaptureSessionAdapter(() => capture);
 
         var agentBridge = BuildAgentBridge(
@@ -270,21 +297,15 @@ internal static class Program
 
         // ── 快捷键（设置窗改键后经文件监视自动重载）──────────────────────────
         using var hotKeys = new PlatformHotKeyService(new HotKeysSettingsStoreAdapter(settings));
-        settings.Changed += () =>
-        {
-            try
-            {
-                Log("设置文件变化 → 重载快捷键。");
-                hotKeys.Reload();
-            }
-            catch (Exception error)
-            {
-                Log($"重载快捷键失败：{error.Message}");
-            }
-        };
+
+        // snapkit M5：Changed 在文件监视器的后台线程触发，而 RegisterHotKey 必须在拥有消息窗口的
+        // 线程（本 STA 主线程）上调用 —— 上游直接在回调里 Reload，跨线程注册失败，改键不生效
+        // （Ta Windows v0.1.0 已知缺陷）。这里只记一个标志，由下面的主循环在本线程上重载。
+        var hotKeysReloadPending = 0;
+        settings.Changed += () => Interlocked.Exchange(ref hotKeysReloadPending, 1);
 
         // ── 编排层 ───────────────────────────────────────────────────────────
-        var resultTextWindow = new UI.ResultTextWindow(clipboard);
+        var resultTextWindow = new UI.ResultTextWindow(clipboard, settings);
         var router = new CaptureActionRouter(
             ocr, multimodal, translation, editor, pins, encoder, clipboard, exporter,
             resultBar, settings, confirmCloudEnhancement: ConfirmCloudEnhancement,
@@ -300,7 +321,8 @@ internal static class Program
             settings,
             cursor,
             appWindows,
-            overlayFactory: PlatformSelectionOverlay.Factory);
+            overlayFactory: PlatformSelectionOverlay.Factory,
+            recording: new ScreenRecordingSessionAdapter(settings));
 
         var hooks = new AppModelHooks
         {
@@ -370,7 +392,7 @@ internal static class Program
             }
         };
 
-        tray.Install($"拓 Ta · {app.StatusText}");
+        tray.Install($"{TaPalette.BrandName} · {app.StatusText}");
         Log("托盘图标已安装（Shell_NotifyIcon / NIM_ADD）。");
 
         // ── 启动流程 ─────────────────────────────────────────────────────────
@@ -378,6 +400,9 @@ internal static class Program
         // Windows 这里直接 await —— Main 是 STA 线程，StartAsync 内部的长流程
         // 不阻塞消息泵（StartCapture 是 fire-and-forget）。
         app.StartAsync().GetAwaiter().GetResult();
+
+        // snapkit M1：后台预热截图链路，让首次截图也走热路径。
+        _ = Task.Run(() => CaptureWarmup.Run(capture));
 
         // ── 消息循环 ─────────────────────────────────────────────────────────
         Log("进入消息循环。按 Ctrl+C 或右键托盘 → 退出。");
@@ -409,6 +434,20 @@ internal static class Program
             //   2. 全局快捷键的 WM_HOTKEY —— 它投到本线程的队列，不泵就收不到
             tray.ServiceTransientDismissal();
             hotKeys.Pump();
+
+            if (Interlocked.Exchange(ref hotKeysReloadPending, 0) == 1)
+            {
+                try
+                {
+                    hotKeys.Reload();
+                    Log("设置文件变化 → 已在主线程重载快捷键：" + string.Join(", ",
+                        hotKeys.ActiveShortcuts.Select(pair => $"{pair.Key}={pair.Value}")));
+                }
+                catch (Exception error)
+                {
+                    Log($"重载快捷键失败：{error.Message}");
+                }
+            }
 
             // 转发来的启动参数（设置窗「开始截图」等），在 STA 主线程执行。
             while (forwardedCommands.TryDequeue(out var forwarded))
@@ -738,7 +777,7 @@ internal static class Program
         {
             var directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Ta", "logs");
+                "snapkit", "logs");
 
             Directory.CreateDirectory(directory);
             File.AppendAllText(

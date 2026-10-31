@@ -193,7 +193,7 @@ public sealed class TrayIconHost : IDisposable
         {
             try
             {
-                _popover = new LayeredSurfaceWindow($"{TaPalette.BrandName} · {TaPalette.BrandEnglishName}");
+                _popover = new LayeredSurfaceWindow(TaPalette.BrandName);
                 _popover.Create(new Size((int)MenuBarLayout.Width, (int)MenuBarLayout.Height));
                 _popover.MouseMove += OnPopoverMouseMove;
                 _popover.MouseUp += OnPopoverMouseUp;
@@ -495,7 +495,12 @@ public sealed class TrayIconHost : IDisposable
 
     private static void DrawBrandIcon(Graphics g, RectangleF bounds)
     {
-        // 朱砂圆角方块 + 白色衬线「拓」。§12.3 的标记规格。
+        // snapkit M6：画应用图标；取不到时退回上游的“品牌色圆角方块 + 白字”标记。
+        if (TaPalette.DrawBrandIcon(g, bounds))
+        {
+            return;
+        }
+
         using var path = RoundedRect(bounds, (float)(bounds.Width * 0.22));
         using (var fill = new SolidBrush(TaPalette.Cinnabar))
         {
@@ -504,7 +509,7 @@ public sealed class TrayIconHost : IDisposable
 
         using var font = TaPalette.BrandSerifFont(bounds.Width * 0.5f);
         using var brush = new SolidBrush(TaPalette.Paper);
-        g.DrawString(TaPalette.BrandName, font, brush, bounds, CenterFormat());
+        g.DrawString("s", font, brush, bounds, CenterFormat());
     }
 
     private void DrawEntry(Graphics g, MenuActionEntry entry, int index, RectangleF rect)
@@ -710,14 +715,18 @@ public sealed class TrayIconHost : IDisposable
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.Transparent);
 
-        using (var fill = new SolidBrush(TaPalette.Cinnabar))
+        // snapkit M6：优先画内嵌的品牌图标。
+        if (!TaPalette.DrawBrandIcon(g, new RectangleF(0, 0, size, size)))
         {
-            g.FillPath(fill, RoundedRect(new RectangleF(0, 0, size, size), size * 0.22f));
-        }
+            using (var fill = new SolidBrush(TaPalette.Cinnabar))
+            {
+                g.FillPath(fill, RoundedRect(new RectangleF(0, 0, size, size), size * 0.22f));
+            }
 
-        using var font = TaPalette.BrandSerifFont(size * 0.55f);
-        using var brush = new SolidBrush(TaPalette.Paper);
-        g.DrawString(TaPalette.BrandName, font, brush, new RectangleF(0, 0, size, size), CenterFormat());
+            using var font = TaPalette.BrandSerifFont(size * 0.55f);
+            using var brush = new SolidBrush(TaPalette.Paper);
+            g.DrawString("s", font, brush, new RectangleF(0, 0, size, size), CenterFormat());
+        }
 
         var hIcon = bitmap.GetHicon();
         return hIcon;

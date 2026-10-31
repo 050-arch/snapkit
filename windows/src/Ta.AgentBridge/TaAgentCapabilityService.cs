@@ -142,8 +142,8 @@ public sealed class TaAgentCapabilityService
         {
             throw new CapabilityFailure(new AgentErrorPayload(
                 AgentErrorCode.TargetBlockedByPrivacyPolicy,
-                "拓的 Agent 调用已关闭。",
-                "打开拓 → 设置 → Agent 与自动化后启用。"));
+                "snapkit 的 Agent 调用已关闭。",
+                "打开 snapkit → 设置 → Agent 与自动化后启用。"));
         }
 
         return request.Method switch
@@ -172,7 +172,7 @@ public sealed class TaAgentCapabilityService
 
     private AgentResponseEnvelope Status(AgentRequestEnvelope request) =>
         AgentResponseEnvelope.Success(request.RequestId, AgentJsonValue.Object(
-            ("app", new JsonString("Ta")),
+            ("app", new JsonString("snapkit")),
             ("version", new JsonString(_dependencies.AppVersion())),
             ("protocolVersion", new JsonInteger(AgentProtocol.CurrentVersion)),
             ("agentEnabled", new JsonBool(PrivacyPolicy.IsEnabled)),
@@ -231,8 +231,8 @@ public sealed class TaAgentCapabilityService
         {
             throw new CapabilityFailure(new AgentErrorPayload(
                 AgentErrorCode.ScreenPermissionRequired,
-                "拓尚未获得屏幕录制权限。",
-                "打开拓 → 设置 → 权限并启用屏幕录制。"));
+                "snapkit 尚未获得屏幕录制权限。",
+                "打开 snapkit → 设置 → 权限并启用屏幕录制。"));
         }
 
         var target = CaptureTargetFor(request);
@@ -349,7 +349,7 @@ public sealed class TaAgentCapabilityService
             throw new CapabilityFailure(new AgentErrorPayload(
                 AgentErrorCode.ModelProfileNotConfigured,
                 "尚未配置可用的视觉模型。",
-                "打开拓 → 设置 → 模型与 API。"));
+                "打开 snapkit → 设置 → 模型与 API。"));
         }
 
         var image = LoadImage(request);
@@ -397,7 +397,7 @@ public sealed class TaAgentCapabilityService
             throw new CapabilityFailure(new AgentErrorPayload(
                 AgentErrorCode.ModelProfileNotConfigured,
                 "尚未配置可用的翻译模型。",
-                "打开拓 → 设置 → 翻译。"));
+                "打开 snapkit → 设置 → 翻译。"));
         }
     }
 
@@ -561,7 +561,7 @@ public sealed class TaAgentCapabilityService
         AgentCaptureFailure.TargetNotFound => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.TargetNotFound, "找不到指定截图目标。")),
         AgentCaptureFailure.TargetChanged => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.TargetChanged, "截图前目标窗口已发生变化。", retryable: true)),
         AgentCaptureFailure.InvalidRegion => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.InvalidRequest, "截图区域无效。")),
-        AgentCaptureFailure.ScreenPermissionRequired => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.ScreenPermissionRequired, "拓尚未获得屏幕录制权限。")),
+        AgentCaptureFailure.ScreenPermissionRequired => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.ScreenPermissionRequired, "snapkit 尚未获得屏幕录制权限。")),
         _ => new CapabilityFailure(new AgentErrorPayload(AgentErrorCode.InternalError, error.Message)),
     };
 

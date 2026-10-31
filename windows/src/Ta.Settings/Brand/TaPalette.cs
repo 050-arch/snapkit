@@ -24,8 +24,11 @@ public static class TaPalette
     /// <summary>elevatedPaper = rgb(255, 253, 248) = #FFFDF8 —— 抬升卡片底色。</summary>
     public static readonly Color ElevatedPaper = Color.FromRgb(0xFF, 0xFD, 0xF8);
 
-    /// <summary>cinnabar = rgb(214, 64, 47) = #D6402F —— 品牌主色（朱砂）。</summary>
-    public static readonly Color Cinnabar = Color.FromRgb(0xD6, 0x40, 0x2F);
+    /// <summary>
+    /// 品牌主色。snapkit M6：上游为朱砂 #D6402F，现为 snapkit 蓝 #006EE6（与应用图标一致）。
+    /// 字段名沿用上游，所有 Cinnabar* 画刷由它派生。
+    /// </summary>
+    public static readonly Color Cinnabar = Color.FromRgb(0x00, 0x6E, 0xE6);
 
     /// <summary>mutedInk = rgb(104, 100, 94) = #68645E —— 次要文字色。</summary>
     public static readonly Color MutedInk = Color.FromRgb(0x68, 0x64, 0x5E);

@@ -220,7 +220,7 @@ public class CliParserTests
     public void SocketDefaultsToWindowsNamedPipe()
     {
         // 对应 Mac: TaBridgeEndpoint.defaultSocketURL —— Windows 侧为 \\.\pipe\Ta\agent-v1（参考文档 §11.1）。
-        Assert.Equal(@"\\.\pipe\Ta\agent-v1", CliParser.Parse(["status"]).Socket);
+        Assert.Equal(@"\\.\pipe\snapkit\agent-v1", CliParser.Parse(["status"]).Socket);
         Assert.Equal(@"Ta\agent-v1", CliParser.Parse(["status", "--socket", @"Ta\agent-v1"]).Socket);
 
         // 管道名规范化：完整管道路径剥离 \\.\pipe\ 前缀（NamedPipeClientStream 只接受管道名）。

@@ -18,7 +18,7 @@ public static class CliParser
     /// ~/Library/Application Support/Ta/agent-v1.sock，Windows 对应命名管道
     /// \\.\pipe\Ta\agent-v1（参考文档 §11.1 决策点）。
     /// </summary>
-    public const string DefaultSocket = @"\\.\pipe\Ta\agent-v1";
+    public const string DefaultSocket = @"\\.\pipe\snapkit\agent-v1";
 
     /// <summary>对应 Mac: CLIParser.usage（CLIParser.swift:30-50）。逐字一致。</summary>
     public const string Usage = """

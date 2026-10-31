@@ -23,7 +23,7 @@ public sealed class ShellCaptureLauncher : ICaptureLauncher
     public bool IsCapturing => false; // 跨进程 fire-and-forget，不追踪 Shell 内的会话状态。
 
     /// <inheritdoc />
-    public string StatusText => "准备好了，选择一个操作开始拓取";
+    public string StatusText => "准备好了，选择一个操作开始截图";
 
     /// <inheritdoc />
     public void StartCapture(Core.CaptureMode mode)
@@ -45,11 +45,12 @@ public sealed class ShellCaptureLauncher : ICaptureLauncher
 
     private void Launch(string argument)
     {
+        // snapkit M6：主程序文件名 snapkit.exe（上游为 Ta.Shell.exe）。
         var exe = _shellExePath
-            ?? Path.Combine(AppContext.BaseDirectory, "Ta.Shell.exe");
+            ?? Path.Combine(AppContext.BaseDirectory, "snapkit.exe");
         if (!File.Exists(exe))
         {
-            throw new FileNotFoundException($"找不到 Shell 主程序：{exe}。请确认 Ta.Shell 与 Ta.Settings 安装在同一目录。");
+            throw new FileNotFoundException($"找不到主程序：{exe}。请确认 snapkit.exe 与 snapkit.Settings.exe 在同一目录。");
         }
 
         Process.Start(new ProcessStartInfo

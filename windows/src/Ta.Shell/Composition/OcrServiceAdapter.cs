@@ -82,6 +82,39 @@ public sealed class DeepSeekCloudOcrRecognizer : ICloudOCRRecognizer
 }
 
 /// <summary>
+/// snapkit O1：OXR 文档模式。设置里的服务地址 + 密钥（<c>snapkit.oxr</c>，免费接口用 <c>dummy</c>）→
+/// <see cref="Ta.OCR.Engines.Oxr.OxrDocumentClient"/>，结果按坐标排版。
+/// </summary>
+public sealed class OxrCloudOcrRecognizer : ICloudOCRRecognizer
+{
+    /// <summary>OXR 密钥在密钥存储里的账号名（与设置页一致）。</summary>
+    public const string SecretAccount = "snapkit.oxr";
+
+    private readonly JsonAppSettingsStore _settings;
+    private readonly Ta.Settings.Services.ISecretStore _secrets;
+    private readonly Ta.OCR.Engines.Oxr.OxrDocumentClient _client = new();
+
+    public OxrCloudOcrRecognizer(JsonAppSettingsStore settings, Ta.Settings.Services.ISecretStore secrets)
+    {
+        _settings = settings;
+        _secrets = secrets;
+    }
+
+    /// <inheritdoc />
+    public async Task<OCRResult> RecognizeAsync(RgbaBitmap image, IReadOnlyList<string> languages, CancellationToken cancellationToken)
+    {
+        var baseUrl = _settings.Read(Ta.Settings.Core.SettingsKeys.OxrBaseUrl) ?? string.Empty;
+        var apiKey = _secrets.Read(SecretAccount) ?? string.Empty;
+        var png = Ta.Encoding.GdiImageEncoder.Instance.EncodePng(image);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var blocks = await _client.ParseAsync(baseUrl, apiKey, png, cancellationToken).ConfigureAwait(false);
+        Program.Log($"[oxr] {image.Width}x{image.Height} → {blocks.Count} 块，{clock.ElapsedMilliseconds} ms（{new Uri(baseUrl.Trim()).Host}）");
+        return Ta.OCR.Engines.Oxr.OxrDocumentClient.ToResult(blocks, image.Width, image.Height, languages);
+    }
+}
+
+/// <summary>
 /// <see cref="IOcrService"/>（Shell 应用层）→ <see cref="Ta.OCR.ConfiguredOCRService"/> 适配。
 ///
 /// 对应 Mac 版在 AppModel 里直接使用 ConfiguredOCRService。
@@ -131,7 +164,32 @@ public sealed class ConfiguredOcrServiceAdapter : IOcrService
             result.Text,
             MapContentType(result.ContentType),
             result.Confidence,
-            result.Engine.DisplayName());
+            result.EngineLabel ?? result.Engine.DisplayName())
+        {
+            MarkdownText = result.MarkdownText,
+            TabbedText = result.TabbedText,
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(
+        RgbaBitmap image,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _inner
+            .RecognizeAsync(image, Array.Empty<string>(), mergeWrappedLines: false, cancellationToken)
+            .ConfigureAwait(false);
+
+        // Ta.OCR 的 bbox 是 Mac 约定（左下原点、Y 向上），换成左上原点再交给翻译回写渲染器。
+        return result.Document.Blocks
+            .SelectMany(block => block.Lines)
+            .Where(line => !string.IsNullOrWhiteSpace(line.Text))
+            .Select(line =>
+            {
+                var (left, top, width, height) = line.BoundingBox.ToTopLeft();
+                return new OcrLine(line.Text, new Ta.Core.Capture.RectD(left, top, width, height), line.Confidence);
+            })
+            .ToList();
     }
 
     /// <inheritdoc />

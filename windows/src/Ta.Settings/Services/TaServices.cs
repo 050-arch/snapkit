@@ -62,7 +62,10 @@ public sealed class TaServices
         = new Fakes.FakeAccessibilityPermissionService();
 
     /// <summary>应用版本号（欢迎页底部显示）。</summary>
-    public string Version { get; init; } = "1.0.0";
+    /// snapkit M6：默认读程序集 <c>AssemblyInformationalVersion</c>（来源 windows/Directory.Build.props）。
+    public string Version { get; init; } =
+        (Attribute.GetCustomAttribute(typeof(TaServices).Assembly, typeof(System.Reflection.AssemblyInformationalVersionAttribute))
+            as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion ?? "0.0.0";
 
     /// <summary>
     /// 默认配置：设置与密钥落盘（DPAPI），其余用内存假实现。
@@ -77,17 +80,26 @@ public sealed class TaServices
             ? new Fakes.DpapiSecretStore()
             : new Fakes.InMemorySecretStore() as ISecretStore;
 
+        var providers = new AiProviderProfileStore(settings, secrets);
+        // snapkit：测试连接真的发请求（上游是假实现，填错 Key 也显示已连通）。
+        var connectionTests = new ProviderConnectionTests(providers);
+
         return new TaServices
         {
             Settings = settings,
             Secrets = secrets,
-            Providers = new AiProviderProfileStore(settings, secrets),
+            Providers = providers,
+            Recognition = connectionTests,
+            Translation = connectionTests,
             HotKeys = new Fakes.FakeHotKeyService(settings),
             Clipboard = new Fakes.WindowsClipboardService(),
             // 截图由常驻的 Shell 主进程执行：设置/欢迎窗只是独立的前端进程，
             // 经 --capture-* 参数（配合 Shell 单实例转发）通知它拉起截图。
             Capture = new ShellCaptureLauncher(),
             ScreenCapturePermission = new WindowsScreenCapturePermissionService(),
+
+            // snapkit M5：真实的审计文件与截图缓存（上游为内存假实现，清理按钮名不副实）。
+            AgentBridge = persist ? new LocalAgentBridge() : new Fakes.FakeAgentBridge(),
         };
     }
 

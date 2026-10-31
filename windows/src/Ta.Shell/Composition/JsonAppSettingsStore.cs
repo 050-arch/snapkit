@@ -41,7 +41,7 @@ public sealed class JsonAppSettingsStore : ISettingsStore, IDisposable
             Directory.CreateDirectory(directory);
         }
 
-        _values = LoadFromDisk();
+        _values = TryLoadFromDisk(out var initial) ? initial : new Dictionary<string, string>(StringComparer.Ordinal);
 
         // 只监视「非本进程」的写入：本进程写完会先更新内存，不会重读。
         // watcher 里读文件 + 触发事件都在锁外做，避免死锁。
@@ -52,12 +52,16 @@ public sealed class JsonAppSettingsStore : ISettingsStore, IDisposable
 
         try
         {
+            // snapkit M5：同时监视改名/创建 —— 原子写（写临时文件再改名替换）只产生 Renamed/Created，
+            // 只听 Changed 会漏掉。
             _watcher = new FileSystemWatcher(directory, Path.GetFileName(_path))
             {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
                 EnableRaisingEvents = true,
             };
             _watcher.Changed += OnFileChanged;
+            _watcher.Created += OnFileChanged;
+            _watcher.Renamed += OnFileChanged;
         }
         catch (Exception)
         {
@@ -72,7 +76,7 @@ public sealed class JsonAppSettingsStore : ISettingsStore, IDisposable
         get
         {
             var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(root, "Ta", "settings.json");
+            return Path.Combine(root, "snapkit", "settings.json");
         }
     }
 
@@ -132,25 +136,54 @@ public sealed class JsonAppSettingsStore : ISettingsStore, IDisposable
 
     // ── 磁盘 ─────────────────────────────────────────────────────────
 
-    private Dictionary<string, string> LoadFromDisk()
+    /// <summary>
+    /// 读盘。读不到（文件被占用、另一个进程只写了一半、JSON 损坏）时返回 false。
+    ///
+    /// snapkit M5：上游读失败时返回空字典，文件监视器拿它直接替换内存设置 ——
+    /// 设置窗写文件的瞬间被读到半截 JSON，主程序内存里的设置就全没了，
+    /// 下次主程序写任何一个键都会把空设置落盘，用户的全部设置丢失。
+    /// 现在读失败一律视为“这次没读到”，保持现状。文件不存在视为合法的空设置。
+    /// </summary>
+    private bool TryLoadFromDisk(out Dictionary<string, string> values)
     {
+        values = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
             if (!File.Exists(_path))
             {
-                return new Dictionary<string, string>(StringComparer.Ordinal);
+                return true;
             }
 
-            using var stream = File.OpenRead(_path);
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var data = JsonSerializer.Deserialize<Dictionary<string, string>>(stream, SerializerOptions);
-            return data is null
-                ? new Dictionary<string, string>(StringComparer.Ordinal)
-                : new Dictionary<string, string>(data, StringComparer.Ordinal);
+            if (data is not null)
+            {
+                values = new Dictionary<string, string>(data, StringComparer.Ordinal);
+            }
+
+            return true;
         }
         catch (Exception)
         {
-            // 文件损坏时宁可从空开始，也不让主程序起不来。
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 从磁盘重新加载。读取成功且内容有变化时替换内存设置并返回 true；
+    /// 读取失败或内容未变时保持现状、返回 false。供文件监视器调用，也便于单测。
+    /// </summary>
+    public bool TryReload()
+    {
+        lock (_gate)
+        {
+            if (!TryLoadFromDisk(out var fresh) || DictionaryEquals(_values, fresh))
+            {
+                return false;
+            }
+
+            _values = fresh;
+            return true;
         }
     }
 
@@ -182,25 +215,34 @@ public sealed class JsonAppSettingsStore : ISettingsStore, IDisposable
 
     private void OnFileChanged(object sender, FileSystemEventArgs e)
     {
-        // watcher 回调线程；文件可能还在写入，稍等并容忍失败。
+        // 改名事件只关心“改成了 settings.json”的那一次。
+        if (e is RenamedEventArgs renamed
+            && !string.Equals(renamed.FullPath, _path, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // watcher 回调线程；文件可能还在写入，稍等并重试。读不到就保持现状，
+        // 内容没变（只是时间戳变了）不触发 Changed。
         var reloaded = false;
-        for (var attempt = 0; attempt < 3 && !reloaded; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             Thread.Sleep(60);
+            if (!TryLoadFromDisk(out var fresh))
+            {
+                continue;
+            }
+
             lock (_gate)
             {
-                var fresh = LoadFromDisk();
                 if (!DictionaryEquals(_values, fresh))
                 {
                     _values = fresh;
                     reloaded = true;
                 }
-                else
-                {
-                    // 内容没变也要接受（时间戳变了），避免反复触发。
-                    reloaded = true;
-                }
             }
+
+            break;
         }
 
         if (reloaded)

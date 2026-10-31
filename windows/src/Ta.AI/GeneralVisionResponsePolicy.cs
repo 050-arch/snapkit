@@ -10,7 +10,7 @@ namespace Ta.AI;
 public static class MultimodalConnectionTest
 {
     /// <summary>连接测试 prompt。</summary>
-    public const string Prompt = "这是拓的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。";
+    public const string Prompt = "这是 snapkit 的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。";
 }
 
 /// <summary>

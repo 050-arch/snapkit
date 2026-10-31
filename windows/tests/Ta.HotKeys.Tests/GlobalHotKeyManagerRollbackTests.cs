@@ -18,6 +18,10 @@ public sealed class GlobalHotKeyManagerRollbackTests
     {
         var store = new InMemorySettingsStore();
         var preferences = new HotKeyPreferences(store);
+        // snapkit 默认只绑 Alt+A；回滚逻辑用上游六键配置来测（六个都注册）。
+        preferences.ReplaceAll(
+            GlobalHotKeyActions.All.ToDictionary(action => action, action => action.LegacyDefaultShortcut()),
+            notify: false);
         var registrar = new ScriptedHotKeyRegistrar();
         var manager = new GlobalHotKeyManager(preferences, registrar);
         return (manager, preferences, registrar);
@@ -129,8 +133,41 @@ public sealed class GlobalHotKeyManagerRollbackTests
 
         Assert.Equal(12, registrar.RegisterCalls.Count);
         Assert.Equal("Ctrl+F5", manager.ActiveShortcuts[GlobalHotKeyAction.InteractiveCapture].DisplayText);
-        // 未指定的动作沿用默认键。
+        // 未指定的动作沿用原有存储值。
         Assert.Equal("Ctrl+Alt+Shift+1", manager.ActiveShortcuts[GlobalHotKeyAction.IntelligentCapture].DisplayText);
+    }
+
+    [Fact]
+    public void FreshDefaultsRegisterOnlyAltA()
+    {
+        var preferences = new HotKeyPreferences(new InMemorySettingsStore());
+        var registrar = new ScriptedHotKeyRegistrar();
+        var manager = new GlobalHotKeyManager(preferences, registrar);
+
+        manager.Register(_ => { });
+
+        var call = Assert.Single(registrar.RegisterCalls);
+        Assert.Equal(GlobalHotKeyAction.InteractiveCapture.HotKeyId(), call.HotKeyId);
+        Assert.Equal(0x41, call.VirtualKey);
+        Assert.Equal(0x4001u, call.ModifierWord); // MOD_ALT|MOD_NOREPEAT
+    }
+
+    [Fact]
+    public void ForgetLegacyDefaultsKeepsCustomShortcuts()
+    {
+        var store = new InMemorySettingsStore();
+        var preferences = new HotKeyPreferences(store);
+        preferences.ReplaceAll(
+            GlobalHotKeyActions.All.ToDictionary(action => action, action => action.LegacyDefaultShortcut()),
+            notify: false);
+        var custom = new HotKeyShortcut(0x70, HotKeyModifiers.Control, "F1");
+        preferences.Save(custom, GlobalHotKeyAction.PinCapture);
+
+        Assert.Equal(5, preferences.ForgetLegacyDefaults());
+
+        Assert.Equal("Alt+A", preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture).DisplayText);
+        Assert.True(preferences.ShortcutFor(GlobalHotKeyAction.IntelligentCapture).IsUnassigned);
+        Assert.Equal(custom, preferences.ShortcutFor(GlobalHotKeyAction.PinCapture));
     }
 
     [Fact]

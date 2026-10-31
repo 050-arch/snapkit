@@ -181,6 +181,18 @@ public sealed record OCRResult
     public OCREnginePreference Engine { get; }
 
     /// <summary>
+    /// 实际干活的引擎名（snapkit O1）。<see cref="Engine"/> 是设置里的偏好，内置偏好下
+    /// 可能是 PaddleOCR，也可能是退回的 Windows OCR；为 null 时用偏好的显示名。
+    /// </summary>
+    public string? EngineLabel { get; init; }
+
+    /// <summary>snapkit O2：同一结果的 Markdown 写法（标题、列表、表格）；引擎给不出版面时为 null。</summary>
+    public string? MarkdownText { get; init; }
+
+    /// <summary>snapkit O2：同一结果的 Tab 分列写法（粘到表格软件）；引擎给不出版面时为 null。</summary>
+    public string? TabbedText { get; init; }
+
+    /// <summary>
     /// 置信度是否为**合成值**。
     ///
     /// ⚠️ WinRT OCR 不返回逐行/逐词置信度（参考文档 §14 #33），所以内置本地引擎产出的

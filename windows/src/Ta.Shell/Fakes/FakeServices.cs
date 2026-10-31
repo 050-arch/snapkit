@@ -203,6 +203,30 @@ public sealed class FakeOcrService : IOcrService
         return Task.FromResult(NextResult);
     }
 
+    /// <summary>逐行结果。默认把 <see cref="NextResult"/> 的每一行平均铺满整图高度。</summary>
+    public IReadOnlyList<OcrLine>? NextLines { get; set; }
+
+    public Task<IReadOnlyList<OcrLine>> RecognizeLinesAsync(RgbaBitmap image, CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"RecognizeLines({image.Width}×{image.Height})");
+
+        if (ThrowOnRecognize is { } error)
+        {
+            return Task.FromException<IReadOnlyList<OcrLine>>(error);
+        }
+
+        if (NextLines is { } preset)
+        {
+            return Task.FromResult(preset);
+        }
+
+        var texts = NextResult.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        IReadOnlyList<OcrLine> lines = texts
+            .Select((text, i) => new OcrLine(text, new Ta.Core.Capture.RectD(0, (double)i / texts.Length, 1, 1.0 / texts.Length), NextResult.Confidence))
+            .ToList();
+        return Task.FromResult(lines);
+    }
+
     public void Prewarm() => PrewarmCount++;
 }
 
@@ -298,6 +322,21 @@ public sealed class FakeTranslationService : ITranslationService
 
         return Task.FromResult($"{NextText}（视觉模型）");
     }
+
+    public Task<IReadOnlyList<string?>> TranslateSegmentsAsync(
+        IReadOnlyList<string> segments,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"TranslateSegments({segments.Count})");
+
+        if (ThrowOnTranslate is { } error)
+        {
+            return Task.FromException<IReadOnlyList<string?>>(error);
+        }
+
+        IReadOnlyList<string?> translated = segments.Select(s => (string?)$"[译]{s}").ToList();
+        return Task.FromResult(translated);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -358,6 +397,12 @@ public sealed class FakePinController : IPinController
         Calls.Add("Pin");
     }
 
+    public void PinOver(RgbaBitmap image, CaptureSelection selection)
+    {
+        Pinned.Add((image.Width, image.Height));
+        Calls.Add("PinOver");
+    }
+
     public bool PinFromClipboard()
     {
         Calls.Add("PinFromClipboard");
@@ -401,6 +446,18 @@ public sealed class FakeScreenshotExporter : IScreenshotExporter
         }
 
         return Task.FromResult(NextPath);
+    }
+
+    public Task<string> QuickSaveAsync(RgbaBitmap image, string baseName, CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"QuickSave({image.Width}×{image.Height}, {baseName})");
+
+        if (ThrowOnSave is { } error)
+        {
+            return Task.FromException<string>(error);
+        }
+
+        return Task.FromResult(NextPath ?? $@"C:\Users\ta\Pictures\snapkit\{baseName}.png");
     }
 
     public Task<IReadOnlyList<string>?> SaveManyAsync(
@@ -574,6 +631,47 @@ public sealed class FakeLongCaptureSession : ILongCaptureSession
     {
         Calls.Add(selection);
         return Task.FromResult(NextOutcome);
+    }
+}
+
+/// <summary>
+/// 内存录屏会话假实现（snapkit V2）。<see cref="HoldUntilFinished"/> 为 true 时
+/// RunAsync 一直“在录”，直到 <see cref="RequestFinish"/> 被调用。
+/// </summary>
+public sealed class FakeScreenRecordingSession : IScreenRecordingSession
+{
+    private TaskCompletionSource? _finish;
+
+    public ScreenRecordingOutcome NextOutcome { get; set; } =
+        ScreenRecordingOutcome.Completed(@"C:\Videos\snapkit\demo.mp4", TimeSpan.FromSeconds(75), 1280, 720, hasSystemAudio: true);
+
+    public bool HoldUntilFinished { get; set; }
+
+    public List<CaptureSelection> Calls { get; } = new();
+
+    public int FinishRequests { get; private set; }
+
+    public bool IsRecording => _finish is not null;
+
+    public void RequestFinish()
+    {
+        FinishRequests++;
+        _finish?.TrySetResult();
+    }
+
+    public async Task<ScreenRecordingOutcome> RunAsync(
+        CaptureSelection selection,
+        CancellationToken cancellationToken = default)
+    {
+        Calls.Add(selection);
+        if (HoldUntilFinished)
+        {
+            _finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _finish.Task;
+            _finish = null;
+        }
+
+        return NextOutcome;
     }
 }
 

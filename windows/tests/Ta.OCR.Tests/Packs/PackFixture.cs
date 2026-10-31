@@ -125,7 +125,7 @@ internal sealed class PackFixture : IDisposable
 
         // 模拟真实布局：应用数据根 = <AppSupport>/AI Screenshot（生产方
         // ConfiguredOCRService.CreateDefaultPacks 传入的就是带应用名的目录）。
-        ApplicationSupportRoot = Path.Combine(Root, "appdata", "AI Screenshot");
+        ApplicationSupportRoot = Path.Combine(Root, "appdata", "snapkit");
         BundleRoot = Path.Combine(Root, "bundle");
         Directory.CreateDirectory(ApplicationSupportRoot);
         Directory.CreateDirectory(BundleRoot);

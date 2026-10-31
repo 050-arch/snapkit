@@ -28,7 +28,7 @@ public sealed class AgentPipeClient
     private const int ERROR_PIPE_BUSY = 231;
     private const int ERROR_PIPE_NOT_CONNECTED = 233;
 
-    public const string DefaultPipeName = @"\\.\pipe\Ta\agent-v1";
+    public const string DefaultPipeName = @"\\.\pipe\snapkit\agent-v1";
 
     private readonly string _pipeName;
     private readonly int _timeoutMs;

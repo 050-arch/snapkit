@@ -163,6 +163,6 @@ public sealed class TaAgentArtifactStore
             basePath = Path.GetTempPath();
         }
 
-        return Path.Combine(basePath, "Ta", "AgentRuns");
+        return Path.Combine(basePath, "snapkit", "AgentRuns");
     }
 }

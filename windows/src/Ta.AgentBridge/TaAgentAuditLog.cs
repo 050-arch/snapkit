@@ -262,6 +262,6 @@ public sealed class TaAgentAuditLog
             basePath = Path.GetTempPath();
         }
 
-        return Path.Combine(basePath, "Ta", "Agent", "audit-v1.json");
+        return Path.Combine(basePath, "snapkit", "Agent", "audit-v1.json");
     }
 }

@@ -26,6 +26,15 @@ public readonly record struct OverlayOutcome
 
     public OverlayTrigger Trigger { get; private init; }
 
+    /// <summary>
+    /// 选区上画的标注（snapkit M3a），坐标是选区内局部的覆盖层客户区像素；没有标注时为空。
+    /// 宿主按“输出图宽 / 选区宽”缩放后渲染进最终图片。
+    /// </summary>
+    public IReadOnlyList<Ta.Core.Agent.AnnotationOperation> Annotations =>
+        _annotations ?? Array.Empty<Ta.Core.Agent.AnnotationOperation>();
+
+    private IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? _annotations { get; init; }
+
     public static OverlayOutcome Cancelled() => new()
     {
         WasCancelled = true,
@@ -35,11 +44,13 @@ public readonly record struct OverlayOutcome
     public static OverlayOutcome Selected(
         RectD rect,
         OverlayTrigger trigger,
-        int? toolbarActionIndex = null) => new()
+        int? toolbarActionIndex = null,
+        IReadOnlyList<Ta.Core.Agent.AnnotationOperation>? annotations = null) => new()
     {
         Selection = rect,
         Trigger = trigger,
         ToolbarActionIndex = toolbarActionIndex,
+        _annotations = annotations,
     };
 
     public override string ToString() => WasCancelled
@@ -76,11 +87,36 @@ public sealed class OverlayOptions
     public RectD? PresetSelection { get; init; }
 
     /// <summary>
-    /// 操作栏按钮（标签, 动作索引）。ShowsActionToolbar 为 true 且此表非空时：
-    /// 拖选完成不立即结束，而是在选区下方浮出操作栏等待点选。
-    /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举。
+    /// 冻结帧（显示器物理像素）。非 null 时覆盖层绘制冻结画面：选区外按 <see cref="DimAlpha"/>
+    /// 压暗、选区内原亮度（snapkit M1，对标微信）。null 时保持上游行为。
     /// </summary>
-    public IReadOnlyList<(string Label, int Action)>? ToolbarActions { get; init; }
+    public Ta.Core.Imaging.RgbaBitmap? FrozenFrame { get; init; }
+
+    /// <summary>
+    /// 窗口吸附目标（屏幕坐标，Z 序从上到下）。用 Task 是因为枚举窗口要逐个查进程信息，
+    /// 放在后台与整屏冻结并行，不拖慢唤起；覆盖层在结果到达后才启用吸附（snapkit M2）。
+    /// </summary>
+    public Task<IReadOnlyList<PixelRect>>? SnapTargets { get; init; }
+
+    /// <summary>
+    /// 操作栏按钮。ShowsActionToolbar 为 true 且此表非空时：
+    /// 选区确定后不立即结束，而是在选区旁浮出操作栏等待点选。
+    /// 动作索引由宿主（应用层）定义并负责映射回具体动作枚举（snapkit M2b 起为图标按钮）。
+    /// </summary>
+    public IReadOnlyList<ToolbarItem>? ToolbarItems { get; init; }
+
+    /// <summary>
+    /// Ctrl+S 对应的动作索引（snapkit M4：快速保存到默认目录）。null 时 Ctrl+S 不归覆盖层处理。
+    /// </summary>
+    public int? QuickSaveAction { get; init; }
+
+    /// <summary>
+    /// 标注渲染器（snapkit M3a）：(选区原图, 标注) → 带标注的图。由宿主注入 Ta 现有的配方渲染器，
+    /// 覆盖层用它渲染已提交的标注，保证屏幕上看到的与最终输出逐像素一致。
+    /// （Ta.Annotation 依赖 Ta.Platform，这里不能反向引用，只能注入。）
+    /// null 时工具栏里的标注工具不可用。
+    /// </summary>
+    public Func<Ta.Core.Imaging.RgbaBitmap, IReadOnlyList<Ta.Core.Agent.AnnotationOperation>, Ta.Core.Imaging.RgbaBitmap>? AnnotationRenderer { get; init; }
 }
 
 /// <summary>

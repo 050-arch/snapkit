@@ -53,6 +53,7 @@ public sealed class CaptureCoordinator
     private readonly Func<ISelectionOverlay>? _overlayFactory;
     // 非空：构造函数里已用 `captureOnBackground ?? 默认实现` 保证一定赋值。
     private readonly Func<int, double, Task<RgbaBitmap>> _captureOnBackground;
+    private readonly IScreenRecordingSession? _recording;
 
     private CancellationTokenSource? _activeJob;
     private int _jobCounter;
@@ -68,8 +69,10 @@ public sealed class CaptureCoordinator
         IPointerCursor? cursor = null,
         IAppWindowVisibility? appWindows = null,
         Func<ISelectionOverlay>? overlayFactory = null,
-        Func<int, double, Task<RgbaBitmap>>? captureOnBackground = null)
+        Func<int, double, Task<RgbaBitmap>>? captureOnBackground = null,
+        IScreenRecordingSession? recording = null)
     {
+        _recording = recording;
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _overlay = overlay ?? throw new ArgumentNullException(nameof(overlay));
         _router = router ?? throw new ArgumentNullException(nameof(router));
@@ -100,6 +103,14 @@ public sealed class CaptureCoordinator
         CaptureMode mode,
         CancellationToken cancellationToken = default)
     {
+        // snapkit V2：正在录屏时再按截图快捷键 = 结束录屏并保存（只记一个快捷键）。
+        // 必须在取消旧任务之前判断：录屏本身就是那个进行中的任务，取消它等于丢弃录像。
+        if (_recording is { IsRecording: true } recording)
+        {
+            recording.RequestFinish();
+            return CaptureOutcome.Completed("正在结束录屏");
+        }
+
         // 1. 取消上一个进行中的任务（:142）。
         //    Mac 版用 processingTask?.cancel()；这里用 CTS 保证新任务开始时旧任务一定停下。
         CancelActiveJob();
@@ -108,12 +119,15 @@ public sealed class CaptureCoordinator
         // 不收起的话置顶窗会遮挡冻结帧：用户框选区域被窗口盖住 → 截到窗口自己的
         // 空白纸底 → OCR「选区内明明有汉字却识别不出」（dump 图实锤）。
         PrepareOverlayCapture();
+        CaptureLatency.Mark("prepare");
 
         // 2. 权限门槛（:144 / :951-972）。失败则显示失败结果条并中止。
         if (!EnsurePermission())
         {
             return CaptureOutcome.Failed("需要屏幕录制权限");
         }
+
+        CaptureLatency.Mark("permission");
 
         // 3. .long 分流到长截图会话（:148-151），不经动作分派。
         if (mode == CaptureMode.Long)
@@ -131,6 +145,7 @@ public sealed class CaptureCoordinator
         {
             var settings = _settings is null ? new CaptureSettings() : CaptureSettings.Load(_settings);
             var plan = ModeActionMapper.PlanFor(mode, settings);
+            CaptureLatency.Mark("settings");
 
             // 4. prepareStartContext()：鼠标所在屏 + 显示 ID + 源应用进程 + 吸附目标（:157）。
             //    `is not { }` 一次完成 null 检查与不可空窄化。
@@ -145,6 +160,8 @@ public sealed class CaptureCoordinator
             // 由 router 在提交时读取「当前」序号并与它比对 —— 这就是竞态保护的凭据。
             var ticket = CaptureTicket();
 
+            CaptureLatency.Mark("context");
+
             // 5. 立即设十字光标 —— 覆盖层出现之前（:165）。
             _cursor?.ShowCrosshair();
 
@@ -155,6 +172,7 @@ public sealed class CaptureCoordinator
             {
                 frozenDisplay = await _captureOnBackground(
                     frozenDisplayInfo.Id, frozenDisplayInfo.PixelScale);
+                CaptureLatency.Mark("freeze");
             }
             catch (Exception error)
             {
@@ -223,10 +241,46 @@ public sealed class CaptureCoordinator
                 return CaptureOutcome.Failed("截图失败");
             }
 
+            // snapkit M3a：把覆盖层上画的标注渲染进裁剪图。此后的所有动作（复制、保存、钉图、识别…）
+            // 拿到的都是带标注的图。与覆盖层预览同一个渲染器，所见即所得。
+            if (selectionResult.Annotations.Count > 0 && selectionResult.Selection.Width > 0)
+            {
+                var factor = cropped.Width / selectionResult.Selection.Width;
+                var annotations = Ta.Platform.Overlay.AnnotationGeometry.Scale(selectionResult.Annotations, factor);
+                cropped = Ta.Shell.Platform.PlatformSelectionOverlay.RenderAnnotations(cropped, annotations);
+            }
+
             // 9. action = 工具栏选择 ?? 模式配置 ?? .copyImage，并持久化 lastPostCaptureQuickAction（:188-189）。
             var action = ModeActionMapper.ResolveAction(
                 selectionResult.SelectedAction,
                 plan.Action);
+
+            // snapkit M2b：工具栏的“长截图”——以当前选区为起点开始滚动长截图。
+            // 不记为“上次动作”：否则“记住上次”会让之后每次截图都直接进入长截图。
+            if (action == CaptureQuickAction.LongCapture)
+            {
+                ResolveOverlay().Dismiss();
+                if (_longSession is null)
+                {
+                    Show(ResultBarKind.Failure, "长截图不可用", "长截图会话尚未接入", autoHide: false);
+                    return CaptureOutcome.Failed("长截图不可用");
+                }
+
+                return await RunLongSessionAsync(_longSession, selection, jobId, token);
+            }
+
+            // snapkit V2：工具栏的“录屏”——录制当前选区。同样不记为“上次动作”。
+            if (action == CaptureQuickAction.Record)
+            {
+                ResolveOverlay().Dismiss();
+                if (_recording is null)
+                {
+                    Show(ResultBarKind.Failure, "录屏不可用", "录屏模块尚未接入", autoHide: false);
+                    return CaptureOutcome.Failed("录屏不可用");
+                }
+
+                return await RunRecordingAsync(_recording, selection, token);
+            }
 
             _settings?.Write(SettingKeys.LastPostCaptureQuickAction, action.RawValue());
 
@@ -420,29 +474,7 @@ public sealed class CaptureCoordinator
                 BackingScaleFactor = display?.PixelScale ?? 1,
             };
 
-            Show(ResultBarKind.Processing, "长截图已开始",
-                "以选区顶部为起点，拓会自动锁定滚动区域并持续采集到底部", autoHide: true);
-
-            var ticket = CaptureTicket();
-            var sessionOutcome = await _longSession.RunAsync(selection, linked.Token);
-
-            switch (sessionOutcome)
-            {
-                case var cancelled when cancelled.WasCancelled:
-                    Show(ResultBarKind.Warning, "已取消长截图", "采集帧已从内存清除", autoHide: true);
-                    return CaptureOutcome.Cancelled();
-
-                case var failed when failed.FailureMessage is not null:
-                    Show(ResultBarKind.Failure, "长截图失败", failed.FailureMessage, autoHide: false);
-                    return CaptureOutcome.Failed("长截图失败");
-            }
-
-            if (sessionOutcome.Images.Count == 0)
-            {
-                return CaptureOutcome.Failed("长截图没有生成图片");
-            }
-
-            return await FinishLongCaptureAsync(sessionOutcome, ticket, LatestJobId == jobId, jobId, linked.Token);
+            return await RunLongSessionAsync(_longSession, selection, jobId, linked.Token);
         }
         catch (OperationCanceledException)
         {
@@ -459,6 +491,41 @@ public sealed class CaptureCoordinator
         {
             ReleaseActiveJob(linked);
         }
+    }
+
+    /// <summary>
+    /// 在已确定的选区上跑长截图会话并收尾。长截图模式（快捷键）与通用截图工具栏的
+    /// “长截图”按钮（snapkit M2b）共用这一段。调用方负责任务登记与异常处理。
+    /// </summary>
+    private async Task<CaptureOutcome> RunLongSessionAsync(
+        ILongCaptureSession session,
+        CaptureSelection selection,
+        int jobId,
+        CancellationToken cancellationToken)
+    {
+        Show(ResultBarKind.Processing, "长截图已开始",
+            "以选区顶部为起点，snapkit 会自动锁定滚动区域并持续采集到底部", autoHide: true);
+
+        var ticket = CaptureTicket();
+        var sessionOutcome = await session.RunAsync(selection, cancellationToken);
+
+        switch (sessionOutcome)
+        {
+            case var cancelled when cancelled.WasCancelled:
+                Show(ResultBarKind.Warning, "已取消长截图", "采集帧已从内存清除", autoHide: true);
+                return CaptureOutcome.Cancelled();
+
+            case var failed when failed.FailureMessage is not null:
+                Show(ResultBarKind.Failure, "长截图失败", failed.FailureMessage, autoHide: false);
+                return CaptureOutcome.Failed("长截图失败");
+        }
+
+        if (sessionOutcome.Images.Count == 0)
+        {
+            return CaptureOutcome.Failed("长截图没有生成图片");
+        }
+
+        return await FinishLongCaptureAsync(sessionOutcome, ticket, LatestJobId == jobId, jobId, cancellationToken);
     }
 
     /// <summary>
@@ -511,6 +578,70 @@ public sealed class CaptureCoordinator
         Show(ResultBarKind.Success, "长截图已生成", detail, autoHide: true);
         return CaptureOutcome.Completed("长截图已生成");
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // 录屏（snapkit V2）
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// 在选区上录屏，结束后把 MP4 作为文件复制到剪贴板（可直接粘贴进聊天窗口），并汇报。
+    /// 取消时文件已由会话删除。
+    /// </summary>
+    private async Task<CaptureOutcome> RunRecordingAsync(
+        IScreenRecordingSession session,
+        CaptureSelection selection,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await session.RunAsync(selection, cancellationToken);
+
+        if (outcome.WasCancelled)
+        {
+            Show(ResultBarKind.Warning, "已取消录屏", "录到的内容已删除", autoHide: true);
+            return CaptureOutcome.Cancelled();
+        }
+
+        if (outcome.FailureMessage is { } failure || outcome.Path is not { } path)
+        {
+            Show(ResultBarKind.Failure, "录屏失败", outcome.FailureMessage ?? "没有生成视频文件", autoHide: false);
+            return CaptureOutcome.Failed("录屏失败");
+        }
+
+        var copied = true;
+        try
+        {
+            _clipboard.Write(ClipboardPayload.ForFile(path));
+        }
+        catch (Exception error)
+        {
+            Program.Log($"录屏文件复制到剪贴板失败: {error.Message}");
+            copied = false;
+        }
+
+        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {DescribeSound(outcome)} · {Path.GetFileName(path)}"
+                     + (copied ? " · 已复制，可直接粘贴" : "");
+        Show(ResultBarKind.Success, "录屏已保存", detail, autoHide: true);
+        return CaptureOutcome.Completed("录屏已保存");
+    }
+
+    /// <summary>“含电脑声音和麦克风”“含电脑声音（麦克风：没有找到麦克风）”“无声音（未开启声音）”…</summary>
+    public static string DescribeSound(ScreenRecordingOutcome outcome)
+    {
+        var sound = (outcome.HasSystemAudio, outcome.HasMicrophone) switch
+        {
+            (true, true) => "含电脑声音和麦克风",
+            (true, false) => "含电脑声音",
+            (false, true) => "含麦克风",
+            _ => "无声音",
+        };
+
+        var note = outcome.AudioNote ?? (sound == "无声音" ? "未录到" : null);
+        return note is null ? sound : $"{sound}（{note}）";
+    }
+
+    public static string FormatDuration(TimeSpan duration) =>
+        duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
+            : $"{duration.Minutes:00}:{duration.Seconds:00}";
 
     // ─────────────────────────────────────────────────────────────────────────
     // UI 冒烟夹具。对应 Mac 版 :36-118
@@ -641,7 +772,7 @@ public sealed class CaptureCoordinator
         if (!_capture.RequestPermission())
         {
             Show(ResultBarKind.Failure, "需要屏幕录制权限",
-                "请在系统设置中允许「拓」后重试", autoHide: false);
+                "请在系统设置中允许「snapkit」后重试", autoHide: false);
             return false;
         }
 
@@ -681,11 +812,16 @@ public sealed class CaptureCoordinator
     /// 结果窗是置顶窗（用户要求切屏不消失），不收起的话会**遮挡冻结帧**：
     /// 用户框选的区域被窗口盖住 → 截到的是窗口自己的空白 → OCR「选区内明明有汉字却识别不出」。
     /// 120ms 是 DWM 窗口消失的合成延迟余量（与 WGC 收尾同一量级）。
+    ///
+    /// snapkit M1：只有确实收起了可见结果窗才等待。上游每次截图都无条件睡 120ms，
+    /// 是唤起延迟里最大的一块。
     /// </summary>
     private void PrepareOverlayCapture()
     {
-        _router.PrepareForCapture();
-        Thread.Sleep(120);
+        if (_router.PrepareForCapture())
+        {
+            Thread.Sleep(120);
+        }
     }
 
     private void CancelActiveJob()

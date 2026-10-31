@@ -63,7 +63,7 @@ public class AgentPipeIntegrationTests
             Assert.True(response.Ok);
             Assert.Equal("status-1", response.RequestId);
             Assert.Equal("ready", ReadString(response.Data, "bridge"));
-            Assert.Equal("Ta", ReadString(response.Data, "app"));
+            Assert.Equal("snapkit", ReadString(response.Data, "app"));
             Assert.Equal("1.0.0-test", ReadString(response.Data, "version"));
         }
         finally

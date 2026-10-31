@@ -8,7 +8,19 @@ public sealed class HotKeyDisplayTextTests
     private const uint ModNoRepeat = 0x4000;
 
     [Fact]
-    public void DefaultShortcutsRenderAsWindowsStyleText()
+    public void DefaultShortcutsAreAltAAndUnassigned()
+    {
+        // snapkit：像微信截图一样只占一个键，其余动作未设置。
+        Assert.Equal("Alt+A", GlobalHotKeyAction.InteractiveCapture.DefaultShortcut().DisplayText);
+        foreach (var action in GlobalHotKeyActions.All.Where(a => a != GlobalHotKeyAction.InteractiveCapture))
+        {
+            Assert.True(action.DefaultShortcut().IsUnassigned);
+            Assert.Equal("未设置", action.DefaultShortcut().DisplayText);
+        }
+    }
+
+    [Fact]
+    public void LegacyDefaultShortcutsRenderAsWindowsStyleText()
     {
         // 选定的方案：Windows 侧显示用 "Ctrl+Alt+Shift+1" 这种可读名，
         // 而不是 macOS 的 ⇧⌥⌘1 符号串（符号串另存于 MacParitySymbolicText 供 parity 断言）。
@@ -24,7 +36,7 @@ public sealed class HotKeyDisplayTextTests
 
         foreach (var (action, expected) in defaults)
         {
-            Assert.Equal(expected, action.DefaultShortcut().DisplayText);
+            Assert.Equal(expected, action.LegacyDefaultShortcut().DisplayText);
         }
     }
 
@@ -53,13 +65,13 @@ public sealed class HotKeyDisplayTextTests
     {
         Assert.Equal(
             "Ctrl+Alt+Shift+1",
-            GlobalHotKeyAction.IntelligentCapture.DefaultShortcut().ToString());
+            GlobalHotKeyAction.IntelligentCapture.LegacyDefaultShortcut().ToString());
     }
 
     [Fact]
     public void ModifierWordAlwaysIncludesNoRepeat()
     {
-        var shortcut = GlobalHotKeyAction.IntelligentCapture.DefaultShortcut();
+        var shortcut = GlobalHotKeyAction.IntelligentCapture.LegacyDefaultShortcut();
 
         const uint expected = 0x0001 // MOD_ALT
                             | 0x0002 // MOD_CONTROL

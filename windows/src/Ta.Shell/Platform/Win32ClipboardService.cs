@@ -27,6 +27,7 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
 {
     private const uint CF_UNICODETEXT = 13;
     private const uint CF_DIB = 8;
+    private const uint CF_HDROP = 15;
     private const uint CF_PNG = 17;   // "PNG" 注册格式，可用 RegisterClipboardFormat("PNG")
     private uint _pngFormat;
     private bool _disposed;
@@ -55,12 +56,68 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
 
                 WritePng(png);
                 break;
+
+            case ClipboardContentKind.File:
+                WriteFileDrop(payload.Text ?? throw new InvalidOperationException("文件剪贴板内容缺少路径。"));
+                break;
         }
     }
 
+    /// <summary>
+    /// CF_HDROP：DROPFILES 头（20 字节，fWide = 1）+ UTF-16 路径 + 双 NUL 结尾。
+    /// 资源管理器的「复制文件」就是这个格式，微信、文件夹都能直接粘贴。
+    /// </summary>
+    private static void WriteFileDrop(string path)
+    {
+        const int headerSize = 20;
+        var chars = (path + "\0\0").ToCharArray();
+        var size = headerSize + chars.Length * sizeof(char);
+
+        var handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, (UIntPtr)size);
+        if (handle == IntPtr.Zero)
+        {
+            throw new OutOfMemoryException("分配剪贴板文件内存失败。");
+        }
+
+        try
+        {
+            var target = GlobalLock(handle);
+            if (target == IntPtr.Zero)
+            {
+                throw new InvalidOperationException("GlobalLock 失败，无法写入剪贴板。");
+            }
+
+            try
+            {
+                Marshal.WriteInt32(target, 0, headerSize); // pFiles：路径列表的偏移
+                Marshal.WriteInt32(target, 16, 1);         // fWide：路径是 UTF-16
+                Marshal.Copy(chars, 0, target + headerSize, chars.Length);
+            }
+            finally
+            {
+                GlobalUnlock(handle);
+            }
+
+            CommitToClipboard(CF_HDROP, handle);
+        }
+        catch
+        {
+            GlobalFree(handle);
+            throw;
+        }
+    }
+
+    /// <summary>任意换行（LF / CRLF / CR）统一成 CRLF。</summary>
+    public static string ToCrLf(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Replace("\n", "\r\n", StringComparison.Ordinal);
+
     private static void WriteText(string text)
     {
-        var bytes = (text + "\0").AsSpan();
+        // snapkit O1：Windows 剪贴板文本约定用 CRLF 换行。只写 LF 时，记事本以外的不少程序
+        // （旧版输入框、部分聊天软件）会把多行粘成一行。
+        var bytes = (ToCrLf(text) + "\0").AsSpan();
 
         // GMEM_MOVEABLE：剪贴板必须用可移动内存块。
         var handle = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)(bytes.Length * sizeof(char)));
@@ -184,6 +241,7 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
     }
 
     private const uint GMEM_MOVEABLE = 0x0002;
+    private const uint GMEM_ZEROINIT = 0x0040;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool OpenClipboard(IntPtr hWndNewOwner);

@@ -330,6 +330,73 @@ public class BitmapLongCaptureTests
         Assert.Equal(96, composed.Width);
     }
 
+    /// <summary>snapkit M4b：页面顶部有固定标题栏（不随滚动），长图里只出现一次。</summary>
+    [Fact]
+    public void 固定顶栏在长图中只出现一次()
+    {
+        const int headerRows = 16;
+        static RgbaBitmap WithFixedHeader(RgbaBitmap frame)
+        {
+            for (var y = 0; y < headerRows; y++)
+            {
+                for (var x = 0; x < frame.Width; x++)
+                {
+                    var i = (y * frame.Stride) + (x * 4);
+                    frame.Pixels[i] = 250;
+                    frame.Pixels[i + 1] = 10;
+                    frame.Pixels[i + 2] = 10;
+                    frame.Pixels[i + 3] = 255;
+                }
+            }
+
+            return frame;
+        }
+
+        var capture = new BitmapLongCapture();
+        capture.Append(WithFixedHeader(MakeFrame(0)));
+        Assert.Equal(FrameDisposition.Appended, capture.Append(WithFixedHeader(MakeFrame(40))));
+        Assert.Equal(FrameDisposition.Appended, capture.Append(WithFixedHeader(MakeFrame(80))));
+
+        var composed = capture.Compose();
+
+        var headerLike = 0;
+        for (var y = 0; y < composed.Height; y++)
+        {
+            var i = (y * composed.Stride) + (5 * 4);
+            if (composed.Pixels[i] == 250 && composed.Pixels[i + 1] == 10 && composed.Pixels[i + 2] == 10)
+            {
+                headerLike++;
+            }
+        }
+
+        Assert.Equal(headerRows, headerLike);
+        Assert.Equal(160 + 80, composed.Height);
+    }
+
+    /// <summary>snapkit：三帧以上时每帧与上一帧比对（上游与首帧比对，位移重复累加）。</summary>
+    [Fact]
+    public void 三帧滚动的长图高度与内容都正确()
+    {
+        var capture = new BitmapLongCapture();
+        capture.Append(MakeFrame(0));
+        capture.Append(MakeFrame(40));
+        capture.Append(MakeFrame(80));
+        capture.Append(MakeFrame(120));
+
+        var composed = capture.Compose();
+
+        Assert.Equal(160 + 120, composed.Height);
+        Assert.All(capture.Stitcher.Segments, s => Assert.Equal(40, s.NewPixelHeight));
+
+        // 长图最后一行 = 末帧最后一行。
+        var last = MakeFrame(120);
+        var outRow = (composed.Height - 1) * composed.Stride;
+        var frameRow = (last.Height - 1) * last.Stride;
+        Assert.Equal(
+            last.Pixels.AsSpan(frameRow, last.Width * 4).ToArray(),
+            composed.Pixels.AsSpan(outRow, composed.Width * 4).ToArray());
+    }
+
     [Fact]
     public void 合成结果的顶端等于首帧顶端()
     {

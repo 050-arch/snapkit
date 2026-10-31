@@ -19,42 +19,58 @@ namespace Ta.Platform.Overlay;
 ///   · 自身经 <c>WDA_EXCLUDEFROMCAPTURE</c> 排除出屏幕捕获
 ///   · 窗口在**独立线程**上跑自己的消息循环，不占用调用方线程
 ///
+/// snapkit M2 起交互对标微信截图（逻辑在 <see cref="SelectionModel"/>）：
+///   · 悬停高亮鼠标下的窗口，单击选中整窗；拖动框选
+///   · 选区确定后可拖动、拉 8 个手柄调整，左上角显示尺寸
+///   · 框选前/框选中显示放大镜与取色（按 C 复制 #RRGGBB）
+///   · Enter / 双击选区 = 完成；方向键微调；右键：有选区清除选区，无选区退出；Esc 退出
+///   · 覆盖层处理的按键不再漏给下层应用
+///
 /// 对应 Mac 版的窗口标记映射见 <see cref="Native"/> 中各常量的注释。
 /// </summary>
 public sealed class SelectionOverlay : IDisposable
 {
     private const string WindowClassName = "TaSelectionOverlay";
 
+    /// <summary>放大镜：取样边长（像素，奇数以便有中心像素）与放大倍数。</summary>
+    private const int ZoomSource = 15;
+    private const int ZoomFactor = 8;
+
+    private const int VkC = 0x43;
+    private const int VkZ = 0x5A;
+    private const int VkS = 0x53;
+
     private static readonly ConcurrentDictionary<IntPtr, OverlayState> States = new();
     private static readonly object ClassLock = new();
     private static Native.WndProcDelegate? _classWndProc;
     private static bool _classRegistered;
 
+    private static readonly Font LabelFont = new("Microsoft YaHei", 9f, FontStyle.Regular, GraphicsUnit.Point);
+
     private readonly OverlayOptions _options;
-    private readonly KeyboardHook _hook;
     private readonly TaskCompletionSource<OverlayOutcome> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _uiThread;
     private readonly ManualResetEventSlim _ready = new(false);
 
+    private KeyboardHook? _hook;
     private IntPtr _hwnd;
     private bool _disposed;
 
     public SelectionOverlay(OverlayOptions? options = null)
     {
         _options = options ?? new OverlayOptions();
-        _hook = new KeyboardHook();
-        _hook.KeyPressed += OnHookKey;
 
-        // 覆盖层在自己的线程上跑消息循环：钩子必须装在「有消息循环的线程」上，
-        // 而调用方（主 App）不该被这个消息循环阻塞。
+        // 覆盖层在自己的线程上跑消息循环。低级键盘钩子的回调投递在**安装它的线程**上，
+        // 所以钩子也在该线程上安装（见 RunUiThread）—— 上游在构造函数里装，落在调用方线程，
+        // 那个线程不泵消息时每次按键都要等系统超时，整个系统的键盘都会卡顿。
         _uiThread = new Thread(UiThreadMain) { IsBackground = true, Name = "Ta.Overlay" };
         _uiThread.SetApartmentState(ApartmentState.STA);
     }
 
     /// <summary>诊断信息。焦点是否保持不变可自动回归验证。</summary>
-    public OverlayDiagnostics Diagnostics { get; private set; }
+    public OverlayDiagnostics Diagnostics { get; private set; } = new();
 
-    /// <summary>完成时触发。与 <see cref="WaitAsync"/> 等价，供异步调用方使用。</summary>
+    /// <summary>完成时触发。与 <see cref="ShowAsync"/> 返回的任务等价，供事件式调用方使用。</summary>
     public event Action<OverlayOutcome>? Completed;
 
     /// <summary>显示覆盖层并等待用户操作。返回结果前不阻塞调用方线程。</summary>
@@ -74,6 +90,34 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         return _completion.Task;
+    }
+
+    /// <summary>
+    /// 预热（snapkit M1）：注册窗口类，并用一帧真实画面走一遍冻结帧背景的构建与合成，
+    /// 让首次截图不再承担 JIT 与 GDI 初始化的代价。不创建任何可见窗口，可在任意线程调用。
+    /// </summary>
+    public static void Prewarm(Ta.Core.Imaging.RgbaBitmap? frame, byte dimAlpha = 107)
+    {
+        EnsureClassRegistered();
+
+        if (frame is null)
+        {
+            return;
+        }
+
+        using var backdrop = new FrozenBackdrop(frame, frame.Width, frame.Height, dimAlpha);
+        var hdc = backdrop.BeginFrame(new PixelRect(0, 0, Math.Min(64, frame.Width), Math.Min(64, frame.Height)));
+
+        // 顺带预热放大镜和文字绘制（GDI+ 首次初始化也有几十毫秒）。
+        backdrop.DrawZoom(hdc, new Native.RECT(0, 0, ZoomSource * ZoomFactor, ZoomSource * ZoomFactor), 8, 8, ZoomSource);
+        using var graphics = Graphics.FromHdc(hdc);
+        graphics.DrawString("0 × 0", LabelFont, Brushes.White, 0, 0);
+
+        // 表情二级栏用的彩色 emoji：Direct2D 首次初始化较慢，提前渲染并缓存（snapkit M3c）。
+        foreach (var emoji in AnnotationSession.EmojiPalette)
+        {
+            ToolbarPainter.EmojiImage(emoji, 20);
+        }
     }
 
     /// <summary>同步等待结果。仅在非 UI 线程调用。</summary>
@@ -136,10 +180,12 @@ public sealed class SelectionOverlay : IDisposable
             Owner = this,
             Hwnd = _hwnd,
             Options = _options,
+            Model = new SelectionModel(new PixelRect(0, 0, rect.Width, rect.Height)),
             ScreenOriginX = rect.left,
             ScreenOriginY = rect.top,
             ScreenWidth = rect.Width,
             ScreenHeight = rect.Height,
+            Cursor = new Native.POINT(cursor.x - rect.left, cursor.y - rect.top),
         };
 
         // 用字典按句柄反查状态，而非 GCHandle + GWLP_USERDATA ——
@@ -152,11 +198,29 @@ public sealed class SelectionOverlay : IDisposable
             Native.SetWindowDisplayAffinity(_hwnd, Native.WDA_EXCLUDEFROMCAPTURE);
         }
 
+        // snapkit M1：有冻结帧时由 Paint 自绘整屏（选区外压暗、选区内原亮度），窗口本身不透明。
+        if (_options.FrozenFrame is { } frame)
+        {
+            try
+            {
+                state.Backdrop = new FrozenBackdrop(frame, rect.Width, rect.Height, _options.DimAlpha);
+            }
+            catch (Exception error)
+            {
+                // 建背景失败不影响截图：退回上游的半透明遮罩。
+                OverlayTrace.Write($"冻结帧背景构建失败，退回半透明遮罩：{error.Message}");
+            }
+        }
+
+        var windowAlpha = state.Backdrop is null ? _options.DimAlpha : (byte)255;
+
         // ⚠️ 必须 WS_EX_LAYERED（上面 CreateWindowEx 已带），否则这里静默失败 ——
         // 窗口完全不透明：先显示未初始化表面（蓝块垃圾），填黑后就是全黑屏。
-        if (!Native.SetLayeredWindowAttributes(_hwnd, 0, _options.DimAlpha, Native.LWA_ALPHA))
+        if (!Native.SetLayeredWindowAttributes(_hwnd, 0, windowAlpha, Native.LWA_ALPHA))
         {
             var err = Marshal.GetLastWin32Error();
+            States.TryRemove(_hwnd, out _);
+            state.Backdrop?.Dispose();
             Native.DestroyWindow(_hwnd);
             _completion.TrySetException(new InvalidOperationException(
                 $"SetLayeredWindowAttributes 失败，Win32 错误 {err}（缺 WS_EX_LAYERED？）"));
@@ -166,8 +230,18 @@ public sealed class SelectionOverlay : IDisposable
 
         if (_options.PresetSelection is { } preset)
         {
-            state.Preset = preset;
+            // 预设选区是客户区坐标（UI 冒烟测试用）。
+            state.Model.SetSelection(new PixelRect(
+                (int)preset.X, (int)preset.Y, (int)(preset.X + preset.Width), (int)(preset.Y + preset.Height)));
         }
+
+        _hook = new KeyboardHook { Filter = vk => FilterKey(state, vk) };
+        Diagnostics = Diagnostics with { KeyboardHookInstalled = _hook.IsInstalled };
+
+        // 吸附目标在后台枚举；到达后切回本线程更新（Task 续体不在本线程上）。
+        _options.SnapTargets?.ContinueWith(
+            _ => Native.PostMessage(_hwnd, Native.WM_APP_SNAP, IntPtr.Zero, IntPtr.Zero),
+            TaskScheduler.Default);
 
         // 快捷键按下即变十字光标 —— 对应 Mac 在覆盖层出现之前就设好光标。
         Native.SetCursor(Native.LoadCursor(IntPtr.Zero, Native.IDC_CROSS));
@@ -215,17 +289,247 @@ public sealed class SelectionOverlay : IDisposable
         }
     }
 
-    private void OnHookKey(int virtualKey)
-    {
-        Diagnostics.SawKeyViaHook = true;
+    // ── 键盘 ────────────────────────────────────────────────────────
 
-        if (virtualKey != KeyboardHook.VkEscape || _hwnd == IntPtr.Zero)
+    /// <summary>
+    /// 钩子过滤器（在本窗口线程上同步调用）：决定哪些键归覆盖层、不再传给下层应用。
+    /// 只做判断，真正的处理投递回窗口过程，保证钩子回调足够快。
+    /// </summary>
+    private bool FilterKey(OverlayState state, int vk)
+    {
+        // 正在输入文字时所有按键都归文字框（它有焦点，自己处理 Esc / Ctrl+Enter），钩子一个也不吞。
+        if (state.IsFinished || _hwnd == IntPtr.Zero || state.IsTextEditing)
+        {
+            return false;
+        }
+
+        var phase = state.Model.Phase;
+        var handled = vk switch
+        {
+            KeyboardHook.VkEscape => true,
+            KeyboardHook.VkReturn => state.ScreenSelection() is not null && state.UsesToolbar,
+            KeyboardHook.VkLeft or KeyboardHook.VkRight or KeyboardHook.VkUp or KeyboardHook.VkDown =>
+                phase == SelectionPhase.Selected && !state.Model.IsLocked,
+            VkC => ShowsMagnifier(state),
+            VkZ => Native.IsKeyDown(Native.VK_CONTROL) && state.Annotations.CanUndo,
+            VkS => Native.IsKeyDown(Native.VK_CONTROL) && state.Options.QuickSaveAction is not null
+                   && state.UsesToolbar && state.ScreenSelection() is not null,
+            Native.VK_DELETE or Native.VK_BACK => state.Annotations.Selected is not null,
+            _ => false,
+        };
+
+        if (handled)
+        {
+            Diagnostics.SawKeyViaHook = true;
+            Native.PostMessage(_hwnd, Native.WM_APP_KEY, (IntPtr)vk, IntPtr.Zero);
+        }
+
+        return handled;
+    }
+
+    private void HandleKey(OverlayState state, int vk)
+    {
+        switch (vk)
+        {
+            case KeyboardHook.VkEscape:
+                Complete(OverlayOutcome.Cancelled());
+                return;
+
+            // 对应 Mac: showsActionToolbar && (36 || 76) 且有选区 → 提交为 copyImage。
+            // 无操作栏的快捷键直达模式不接受 Enter（FilterKey 已挡住）。
+            case KeyboardHook.VkReturn:
+                CompleteSelected(state, OverlayTrigger.EnterKey);
+                return;
+
+            case VkZ:
+                Undo(state);
+                return;
+
+            case VkS:
+                CompleteSelected(state, OverlayTrigger.EnterKey, state.Options.QuickSaveAction);
+                return;
+
+            case Native.VK_DELETE:
+            case Native.VK_BACK:
+                if (state.Annotations.DeleteSelected())
+                {
+                    RefreshAnnotationLayer(state);
+                }
+
+                break;
+
+            case KeyboardHook.VkLeft: state.Model.Nudge(-1, 0); break;
+            case KeyboardHook.VkRight: state.Model.Nudge(1, 0); break;
+            case KeyboardHook.VkUp: state.Model.Nudge(0, -1); break;
+            case KeyboardHook.VkDown: state.Model.Nudge(0, 1); break;
+
+            case VkC:
+                if (state.Backdrop?.TryGetPixel(state.Cursor.x, state.Cursor.y, out var r, out var g, out var b) == true)
+                {
+                    Native.SetClipboardText(state.Hwnd, $"#{r:X2}{g:X2}{b:X2}");
+                }
+
+                return;
+        }
+
+        Invalidate(state);
+    }
+
+    /// <summary>以当前选区（连同已画的标注）完成。</summary>
+    private void CompleteSelected(OverlayState state, OverlayTrigger trigger, int? action = null)
+    {
+        if (state.ScreenSelection() is not { } selection)
         {
             return;
         }
 
-        // 钩子跑在本线程上，直接投递自定义消息以切回窗口线程收尾。
-        Native.PostMessage(_hwnd, Native.WM_APP_CANCEL, IntPtr.Zero, IntPtr.Zero);
+        // 还在输入的文字算数：先提交再输出（点“完成”时不该丢掉刚打的字）。
+        state.TextInput?.Commit();
+        state.Annotations.CancelDraft();
+        var annotations = state.Annotations.HasOperations ? state.Annotations.Operations.ToList() : null;
+        Complete(OverlayOutcome.Selected(selection, trigger, action, annotations));
+    }
+
+    private static void Undo(OverlayState state)
+    {
+        if (state.Annotations.Undo())
+        {
+            RefreshAnnotationLayer(state);
+            Invalidate(state);
+        }
+    }
+
+    /// <summary>在选区内局部坐标 (x, y) 打开文字输入框（snapkit M3b）。</summary>
+    private static void OpenTextInput(OverlayState state, int clientX, int clientY)
+    {
+        var selection = state.SelectionOrEmpty;
+        var color = state.Annotations.Color;
+        var colorRef = (uint)Math.Round(color.Red * 255)
+                       | ((uint)Math.Round(color.Green * 255) << 8)
+                       | ((uint)Math.Round(color.Blue * 255) << 16);
+
+        // 白色文字在白底输入框里看不见，输入时用深灰显示，提交后按所选颜色渲染。
+        if (colorRef == 0x00FFFFFF)
+        {
+            colorRef = 0x00555555;
+        }
+
+        var box = TextInputBox.Open(
+            state.Hwnd,
+            state.ScreenOriginX + clientX,
+            state.ScreenOriginY + clientY,
+            (int)Math.Round(state.Annotations.FontSize),
+            colorRef,
+            maxWidth: selection.Right - clientX);
+
+        // 输入框边框 1 px + 内边距 3 px：标注原点对齐到框里文字的左上角。
+        state.TextOrigin = (clientX - selection.Left + 4, clientY - selection.Top + 4);
+        state.TextInput = box;
+        state.TookForeground = true;
+        state.Model.IsLocked = true;
+
+        box.Committed += text =>
+        {
+            state.TextInput = null;
+            if (state.Annotations.AddText(state.TextOrigin.X, state.TextOrigin.Y, text))
+            {
+                RefreshAnnotationLayer(state);
+            }
+
+            Invalidate(state);
+        };
+        box.Cancelled += () =>
+        {
+            state.TextInput = null;
+            Invalidate(state);
+        };
+    }
+
+    /// <summary>
+    /// 用宿主注入的配方渲染器把已提交的标注渲染进选区，作为标注层盖在冻结帧上。
+    /// 与最终输出走同一个渲染器，屏幕上看到的就是复制/保存出去的。只在提交、撤销、删除、
+    /// 拖动开始/结束时调用。<paramref name="exceptIndex"/> 用于拖动期间：被拖的那个不进标注层，
+    /// 由实时预览单独画。
+    /// </summary>
+    private static void RefreshAnnotationLayer(OverlayState state, int? exceptIndex = null)
+    {
+        var backdrop = state.Backdrop;
+        if (backdrop is null)
+        {
+            return;
+        }
+
+        var visible = state.Annotations.Operations.Where((_, i) => i != exceptIndex).ToList();
+        if (visible.Count == 0
+            || state.Options.AnnotationRenderer is not { } render
+            || FrameCrop(state) is not { } crop)
+        {
+            backdrop.SetLayer(null, default);
+            return;
+        }
+
+        try
+        {
+            var operations = AnnotationGeometry.Scale(visible, state.FrameScale);
+            backdrop.SetLayer(render(crop, operations), state.SelectionOrEmpty);
+        }
+        catch (Exception error)
+        {
+            OverlayTrace.Write($"标注层渲染失败：{error.GetType().Name}: {error.Message}");
+        }
+    }
+
+    /// <summary>冻结帧上与当前选区对应的那块（冻结帧像素）。</summary>
+    private static Ta.Core.Imaging.RgbaBitmap? FrameCrop(OverlayState state)
+    {
+        if (state.Options.FrozenFrame is not { } frame || state.Model.Selection is not { IsEmpty: false } s)
+        {
+            return null;
+        }
+
+        var scale = state.FrameScale;
+        var left = Math.Clamp((int)Math.Round(s.Left * scale), 0, frame.Width - 1);
+        var top = Math.Clamp((int)Math.Round(s.Top * scale), 0, frame.Height - 1);
+        var right = Math.Clamp((int)Math.Round(s.Right * scale), left + 1, frame.Width);
+        var bottom = Math.Clamp((int)Math.Round(s.Bottom * scale), top + 1, frame.Height);
+        return frame.Crop(left, top, right - left, bottom - top);
+    }
+
+    /// <summary>
+    /// 马赛克预览纹理：用同一个渲染器把整块选区像素化（与最终输出同算法、同块大小），
+    /// 拖动时用它当画笔纹理，所见即所得。首次使用马赛克时生成一次。
+    /// </summary>
+    private static void EnsureMosaicPreview(OverlayState state)
+    {
+        if (state.MosaicPreview is not null
+            || state.Options.AnnotationRenderer is not { } render
+            || FrameCrop(state) is not { } crop)
+        {
+            return;
+        }
+
+        try
+        {
+            var whole = Ta.Core.Agent.AnnotationOperation.CreateMosaic(new Ta.Core.Agent.AnnotationMosaicOperation(
+                "preview", Ta.Core.Agent.AnnotationMosaicMode.Rect,
+                new Ta.Core.Agent.AnnotationRect(0, 0, crop.Width, crop.Height), Points: null, LineWidth: 0,
+                AnnotationSession.MosaicBlockSize * state.FrameScale));
+
+            using var pixelated = render(crop, new[] { whole });
+            var bitmap = ToolbarPainter.ToBitmap(pixelated);
+            var brush = new TextureBrush(bitmap, System.Drawing.Drawing2D.WrapMode.Clamp);
+            if (Math.Abs(state.FrameScale - 1) > 1e-9)
+            {
+                brush.ScaleTransform((float)(1 / state.FrameScale), (float)(1 / state.FrameScale));
+            }
+
+            state.MosaicPreviewImage = bitmap;
+            state.MosaicPreview = brush;
+        }
+        catch (Exception error)
+        {
+            OverlayTrace.Write($"马赛克预览生成失败：{error.GetType().Name}: {error.Message}");
+        }
     }
 
     private void Complete(OverlayOutcome outcome)
@@ -234,18 +538,37 @@ public sealed class SelectionOverlay : IDisposable
 
         if (_hwnd != IntPtr.Zero)
         {
-            States.TryRemove(_hwnd, out _);
+            if (States.TryRemove(_hwnd, out var state))
+            {
+                state.IsFinished = true;
+                state.TextInput?.Dispose();
+                state.TextInput = null;
+                state.Backdrop?.Dispose();
+                state.Backdrop = null;
+                state.MosaicPreview?.Dispose();
+                state.MosaicPreviewImage?.Dispose();
+
+                // 文字框抢过前台：截图结束后把前台还给截图前的应用，守住“覆盖层不抢焦点”的承诺。
+                if (state.TookForeground && Diagnostics.ForegroundBefore != IntPtr.Zero)
+                {
+                    Native.SetForegroundWindow(Diagnostics.ForegroundBefore);
+                }
+            }
+
             Native.DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
         }
 
-        _hook.Dispose();
+        _hook?.Dispose();
+        _hook = null;
 
         if (_completion.TrySetResult(outcome))
         {
             Completed?.Invoke(outcome);
         }
     }
+
+    // ── 窗口过程 ────────────────────────────────────────────────────
 
     private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
@@ -254,108 +577,323 @@ public sealed class SelectionOverlay : IDisposable
             return Native.DefWindowProc(hwnd, message, wParam, lParam);
         }
 
+        var model = state.Model;
+
         switch (message)
         {
             case Native.WM_SETCURSOR:
                 // 低字节为命中测试码；仅当光标位于客户区时才覆盖。
-                var hitTest = lParam.ToInt64() & 0xFFFF;
-                if (hitTest == 1)
+                if ((lParam.ToInt64() & 0xFFFF) == 1)
                 {
-                    Native.SetCursor(state.CursorForCurrentPoint());
+                    Native.SetCursor(Native.LoadCursor(IntPtr.Zero, CursorFor(state)));
                     return IntPtr.Zero;
                 }
 
                 break;
 
             case Native.WM_MOUSEMOVE:
-                state.Cursor = LParamToPoint(lParam);
-                if (state.ToolbarVisible)
-                {
-                    var hover = HitTestToolbar(state, state.Cursor);
-                    if (hover != state.ToolbarHover)
-                    {
-                        state.ToolbarHover = hover;
-                        Invalidate(state);
-                    }
+            {
+                var point = LParamToPoint(lParam);
+                state.Cursor = point;
 
+                if (state.Annotations.IsDrafting)
+                {
+                    var origin = state.SelectionOrEmpty;
+                    state.Annotations.Extend(point.x - origin.Left, point.y - origin.Top);
+                    Invalidate(state);
                     return IntPtr.Zero;
                 }
 
-                if (state.IsDragging)
+                if (state.Annotations.IsMoving)
                 {
-                    state.DragCurrent = state.Cursor;
+                    state.Annotations.Move(point.x - state.MoveStart.x, point.y - state.MoveStart.y);
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                var hover = state.Toolbar?.HitTest(point.x, point.y) ?? -1;
+                var options = state.OptionsBar;
+                var hoverSize = options?.HitSize(point.x, point.y) ?? -1;
+                var hoverColor = options?.HitColor(point.x, point.y) ?? -1;
+                var changed = hover != state.ToolbarHover
+                              || hoverSize != state.OptionsHoverSize
+                              || hoverColor != state.OptionsHoverColor
+                              || model.Phase != SelectionPhase.Selected;
+                state.ToolbarHover = hover;
+                state.OptionsHoverSize = hoverSize;
+                state.OptionsHoverColor = hoverColor;
+
+                model.MouseMove(point.x, point.y);
+
+                // 已选中且只是在挪鼠标时画面不变，省掉整屏重绘。
+                if (changed)
+                {
                     Invalidate(state);
                 }
 
                 return IntPtr.Zero;
+            }
 
             case Native.WM_LBUTTONDOWN:
-                if (state.ToolbarVisible)
+            {
+                var point = LParamToPoint(lParam);
+
+                // 正在输入文字时点覆盖层任何位置 = 先提交文字，再照常处理这次点击
+                // （所以输入完直接点“完成”也不会丢字）。
+                state.TextInput?.Commit();
+
+                if (state.Toolbar?.HitTest(point.x, point.y) is >= 0 and var hit)
                 {
-                    // 操作栏模式：命中按钮 → 以对应动作完成；点空白 → 忽略（防误触丢图）。
-                    var hitIndex = HitTestToolbar(state, LParamToPoint(lParam));
-                    OverlayTrace.Write(
-                        $"工具栏点击 hit={hitIndex} 按钮数={state.ToolbarButtons.Count}");
-                    if (hitIndex >= 0)
+                    var item = state.Options.ToolbarItems![hit];
+                    OverlayTrace.Write($"工具栏动作索引={item.Action} 图标={item.Icon}");
+                    if (item.Tool is { } tool)
                     {
-                        var action = state.ToolbarButtons[hitIndex].Action;
-                        OverlayTrace.Write(
-                            $"工具栏动作索引={action} 标签={state.ToolbarButtons[hitIndex].Label}");
-                        Complete(OverlayOutcome.Selected(
-                            state.NormalizedSelectionAsRect(), OverlayTrigger.Drag, action));
+                        if (state.AnnotationsEnabled)
+                        {
+                            state.Annotations.ToggleTool(tool);
+                            Invalidate(state);
+                        }
+                    }
+                    else if (item.Action == ToolbarItem.UndoAction)
+                    {
+                        Undo(state);
+                    }
+                    else if (item.Action == ToolbarItem.CancelAction)
+                    {
+                        Complete(OverlayOutcome.Cancelled());
+                    }
+                    else
+                    {
+                        CompleteSelected(state, OverlayTrigger.Drag, item.Action);
                     }
 
                     return IntPtr.Zero;
                 }
 
-                state.IsDragging = true;
-                state.DragStart = state.DragCurrent = LParamToPoint(lParam);
-                Native.SetCapture(hwnd);
-                Invalidate(state);
-                return IntPtr.Zero;
-
-            case Native.WM_LBUTTONUP:
-                if (!state.IsDragging)
+                if (state.OptionsBar is { } optionsBar && optionsBar.Contains(point.x, point.y))
                 {
-                    return IntPtr.Zero;
-                }
+                    if (optionsBar.HitSize(point.x, point.y) is >= 0 and var size)
+                    {
+                        state.Annotations.SelectSize(size);
+                    }
+                    else if (optionsBar.HitColor(point.x, point.y) is >= 0 and var swatch)
+                    {
+                        // 表情工具的“色块”位置是 emoji 选择。
+                        if (state.Annotations.ActiveTool == AnnotationTool.Emoji)
+                        {
+                            state.Annotations.SelectEmoji(swatch);
+                        }
+                        else
+                        {
+                            state.Annotations.SelectColor(swatch);
+                        }
+                    }
 
-                state.IsDragging = false;
-                Native.ReleaseCapture();
-                state.DragCurrent = LParamToPoint(lParam);
-
-                // 对应 Mac：拖拽距离 < 3pt 视为点击而非框选；
-                // 小于 4×4 时静默重置为无选区（不是取消）。
-                var distance = Math.Abs(state.DragCurrent.x - state.DragStart.x)
-                               + Math.Abs(state.DragCurrent.y - state.DragStart.y);
-                if (distance < Native.DragThreshold)
-                {
-                    state.DragStart = default;
                     Invalidate(state);
                     return IntPtr.Zero;
                 }
 
-                // 配置了操作栏 → 拖选完成后不立即结束：浮出动作按钮等待点选
-                //（对应 Mac 版选区下方浮出工具栏）。Esc / 右键仍可取消。
-                if (state.Options.ShowsActionToolbar
-                    && state.Options.ToolbarActions is { Count: > 0 })
+                if (state.AnnotationsEnabled
+                    && model.Phase == SelectionPhase.Selected
+                    && state.SelectionOrEmpty.Contains(point.x, point.y))
                 {
-                    EnterToolbarMode(state);
+                    var annotations = state.Annotations;
+                    var origin = state.SelectionOrEmpty;
+                    var localX = point.x - origin.Left;
+                    var localY = point.y - origin.Top;
+                    var hitIndex = annotations.HitTest(localX, localY);
+
+                    // 1. 按在已选中的标注上：拖动它（无论当前是什么工具）。
+                    // 2. 选着文字工具：在点击处打开输入框。
+                    // 3. 选着其他工具：开始画新的一笔（选区随即锁定，对标微信）。
+                    // 4. 没选工具：点中标注就选中并拖动，点空白处取消选中。
+                    if (annotations.SelectedIndex is { } selected && hitIndex == selected)
+                    {
+                        BeginMoveSelected(state, point);
+                        return IntPtr.Zero;
+                    }
+
+                    if (annotations.ActiveTool == AnnotationTool.Text)
+                    {
+                        annotations.Select(null);
+                        OpenTextInput(state, point.x, point.y);
+                        Invalidate(state);
+                        return IntPtr.Zero;
+                    }
+
+                    // 表情：单击处放一个，自动选中，可接着拖动或按 Delete（snapkit M3c）。
+                    if (annotations.ActiveTool == AnnotationTool.Emoji)
+                    {
+                        if (annotations.AddSticker(localX, localY))
+                        {
+                            model.IsLocked = true;
+                            RefreshAnnotationLayer(state);
+                        }
+
+                        Invalidate(state);
+                        return IntPtr.Zero;
+                    }
+
+                    if (annotations.ActiveTool is { } active)
+                    {
+                        if (active == AnnotationTool.Mosaic)
+                        {
+                            EnsureMosaicPreview(state);
+                        }
+
+                        annotations.Select(null);
+                        annotations.Begin(localX, localY);
+                        model.IsLocked = true;
+                        Native.SetCapture(hwnd);
+                        state.IsCapturingMouse = true;
+                        Invalidate(state);
+                        return IntPtr.Zero;
+                    }
+
+                    if (hitIndex is { } index)
+                    {
+                        annotations.Select(index);
+                        BeginMoveSelected(state, point);
+                        return IntPtr.Zero;
+                    }
+
+                    if (annotations.SelectedIndex is not null)
+                    {
+                        annotations.Select(null);
+                        Invalidate(state);
+                    }
+                }
+
+                if (model.MouseDown(point.x, point.y))
+                {
+                    Native.SetCapture(hwnd);
+                    state.IsCapturingMouse = true;
+                }
+
+                Invalidate(state);
+                return IntPtr.Zero;
+            }
+
+            case Native.WM_LBUTTONUP:
+            {
+                if (!state.IsCapturingMouse)
+                {
                     return IntPtr.Zero;
                 }
 
-                Complete(OverlayOutcome.Selected(state.NormalizedSelectionAsRect(), OverlayTrigger.Drag));
+                state.IsCapturingMouse = false;
+                Native.ReleaseCapture();
+
+                var point = LParamToPoint(lParam);
+
+                if (state.Annotations.IsDrafting)
+                {
+                    var origin = state.SelectionOrEmpty;
+                    if (state.Annotations.End(point.x - origin.Left, point.y - origin.Top))
+                    {
+                        RefreshAnnotationLayer(state);
+                    }
+
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                if (state.Annotations.IsMoving)
+                {
+                    state.Annotations.EndMove(point.x - state.MoveStart.x, point.y - state.MoveStart.y);
+                    RefreshAnnotationLayer(state);
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                model.MouseUp(point.x, point.y);
+
+                // 快捷键直达模式（无操作栏）：选区一确定就完成，与上游一致。
+                if (!state.UsesToolbar && model.Phase == SelectionPhase.Selected
+                    && state.ScreenSelection() is { } selection)
+                {
+                    Complete(OverlayOutcome.Selected(selection, OverlayTrigger.Drag));
+                    return IntPtr.Zero;
+                }
+
+                Invalidate(state);
                 return IntPtr.Zero;
+            }
+
+            case Native.WM_LBUTTONDBLCLK:
+            {
+                // 双击选区内 = 完成（复制）。第一下单击可能刚选中一个吸附窗口，双击即“截这个窗口”。
+                // 选着标注工具时双击属于画图（例如快速点两下画笔），不完成。
+                // 双击在某个标注上时也不完成（那是在点选/拖动标注）。
+                var point = LParamToPoint(lParam);
+                var selectionRect = state.SelectionOrEmpty;
+                if (state.Annotations.ActiveTool is null
+                    && model.Phase == SelectionPhase.Selected
+                    && selectionRect.Contains(point.x, point.y)
+                    && state.Annotations.HitTest(point.x - selectionRect.Left, point.y - selectionRect.Top) is null)
+                {
+                    CompleteSelected(state, OverlayTrigger.EnterKey);
+                }
+
+                return IntPtr.Zero;
+            }
 
             case Native.WM_RBUTTONDOWN:
-                // 右键任意位置取消。对应 Mac: SelectionOverlayView.rightMouseDown()
-                Complete(OverlayOutcome.Cancelled());
+            {
+                // 对标微信：有选区时右键清除选区重新选；没有选区时退出。
+                // 已经开始标注（选区锁定）时右键只放弃正在画的那一笔，不丢已画的标注。
+                var point = LParamToPoint(lParam);
+                if (state.IsCapturingMouse)
+                {
+                    state.IsCapturingMouse = false;
+                    Native.ReleaseCapture();
+                }
+
+                if (state.IsTextEditing)
+                {
+                    state.TextInput!.Cancel();
+                    return IntPtr.Zero;
+                }
+
+                if (state.Annotations.IsDrafting)
+                {
+                    state.Annotations.CancelDraft();
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                // 拖动标注中右键：放回原位（零位移结束拖动，不留撤销步骤）。
+                if (state.Annotations.IsMoving)
+                {
+                    state.Annotations.EndMove(0, 0);
+                    RefreshAnnotationLayer(state);
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                if (model.RightClick(point.x, point.y))
+                {
+                    Complete(OverlayOutcome.Cancelled());
+                }
+                else
+                {
+                    Invalidate(state);
+                }
+
                 return IntPtr.Zero;
+            }
 
             case Native.WM_KEYDOWN:
-                // 覆盖层通常收不到按键（窗口未激活），此分支是兜底；
-                // 正常路径由键盘钩子处理。
+                // 覆盖层通常收不到按键（窗口未激活），此分支是兜底；正常路径由键盘钩子处理。
                 HandleKey(state, (int)wParam.ToInt64());
+                return IntPtr.Zero;
+
+            case Native.WM_APP_KEY:
+                HandleKey(state, (int)wParam.ToInt64());
+                return IntPtr.Zero;
+
+            case Native.WM_APP_SNAP:
+                ApplySnapTargets(state);
                 return IntPtr.Zero;
 
             case Native.WM_APP_CANCEL:
@@ -363,20 +901,21 @@ public sealed class SelectionOverlay : IDisposable
                 return IntPtr.Zero;
 
             case Native.WM_APP_ENTER:
-                if (state.CurrentSelection() is { } rect)
-                {
-                    Complete(OverlayOutcome.Selected(rect, OverlayTrigger.EnterKey));
-                }
-
+                CompleteSelected(state, OverlayTrigger.EnterKey);
                 return IntPtr.Zero;
 
             case Native.WM_ERASEBKGND:
+                // 冻结帧模式下 Paint 每次都整屏自绘，擦背景只会多一次黑闪。
+                if (state.Backdrop is not null)
+                {
+                    return (IntPtr)1;
+                }
+
                 // 遮罩 = 黑色窗口 + LWA_ALPHA(107)（Mac: black 0.42 dim）。
                 // 类画刷为 NULL 且 Paint 只画交互元素 —— 背景不自绘的话，
                 // 客户区就是未初始化的 DWM 表面（整屏蓝块 + 竖条纹垃圾）。
                 Native.GetClientRect(hwnd, out var bgRect);
-                Native.FillRect(wParam, ref bgRect,
-                    Native.GetStockObject(Native.BLACK_BRUSH));
+                Native.FillRect(wParam, ref bgRect, Native.GetStockObject(Native.BLACK_BRUSH));
                 return (IntPtr)1;
 
             case Native.WM_PAINT:
@@ -391,46 +930,164 @@ public sealed class SelectionOverlay : IDisposable
         return Native.DefWindowProc(hwnd, message, wParam, lParam);
     }
 
-    private void HandleKey(OverlayState state, int virtualKey)
+    /// <summary>
+    /// 开始拖动选中的标注：标注层先重画成“不含它”，拖动中由实时预览单独画它，
+    /// 避免每移动一下都整块重新渲染。
+    /// </summary>
+    private static void BeginMoveSelected(OverlayState state, Native.POINT point)
     {
-        if (virtualKey == KeyboardHook.VkEscape)
+        if (!state.Annotations.BeginMove())
         {
-            Complete(OverlayOutcome.Cancelled());
             return;
         }
 
-        // 对应 Mac: showsActionToolbar && (36 || 76) 且在选区内 → 提交为 copyImage。
-        // 无操作栏的快捷键直达模式不接受 Enter。
-        if (state.Options.ShowsActionToolbar
-            && (virtualKey == KeyboardHook.VkReturn || virtualKey == KeyboardHook.VkNumpadEnter)
-            && state.CurrentSelection() is not null)
-        {
-            Complete(OverlayOutcome.Selected(state.CurrentSelection()!.Value, OverlayTrigger.EnterKey));
-        }
+        state.MoveStart = point;
+        RefreshAnnotationLayer(state, exceptIndex: state.Annotations.SelectedIndex);
+        Native.SetCapture(state.Hwnd);
+        state.IsCapturingMouse = true;
+        Invalidate(state);
     }
+
+    private static void ApplySnapTargets(OverlayState state)
+    {
+        if (state.Options.SnapTargets is not { IsCompletedSuccessfully: true } task)
+        {
+            return;
+        }
+
+        var targets = task.Result
+            .Select(r => r.Offset(-state.ScreenOriginX, -state.ScreenOriginY))
+            .ToList();
+        state.Model.SetSnapTargets(targets, state.Cursor.x, state.Cursor.y);
+        Invalidate(state);
+    }
+
+    private static nint CursorFor(OverlayState state)
+    {
+        var cursor = state.Cursor;
+        if (state.Toolbar?.HitTest(cursor.x, cursor.y) >= 0
+            || state.OptionsBar?.Contains(cursor.x, cursor.y) == true)
+        {
+            return Native.IDC_ARROW;
+        }
+
+        // 标注相关光标（snapkit M3b）：可拖动的标注上是移动光标；文字工具是 I 形；其他工具是十字。
+        var annotations = state.Annotations;
+        var selection = state.SelectionOrEmpty;
+        if (annotations.IsMoving)
+        {
+            return Native.IDC_SIZEALL;
+        }
+
+        if (selection.Contains(cursor.x, cursor.y) && !annotations.IsDrafting)
+        {
+            var annotationHit = annotations.HitTest(cursor.x - selection.Left, cursor.y - selection.Top);
+            if (annotationHit is { } index && (annotations.ActiveTool is null || index == annotations.SelectedIndex))
+            {
+                return Native.IDC_SIZEALL;
+            }
+        }
+
+        if (annotations.ActiveTool is not null || annotations.IsDrafting)
+        {
+            if (!selection.Contains(cursor.x, cursor.y))
+            {
+                return Native.IDC_ARROW;
+            }
+
+            return annotations.ActiveTool == AnnotationTool.Text ? Native.IDC_IBEAM : Native.IDC_CROSS;
+        }
+
+        if (state.Model.IsLocked)
+        {
+            return Native.IDC_ARROW;
+        }
+
+        var hit = state.Model.AdjustingHit is not SelectionHit.None and var adjusting
+            ? adjusting
+            : state.Model.HitTest(cursor.x, cursor.y);
+
+        return hit switch
+        {
+            SelectionHit.Move => Native.IDC_SIZEALL,
+            SelectionHit.Left or SelectionHit.Right => Native.IDC_SIZEWE,
+            SelectionHit.Top or SelectionHit.Bottom => Native.IDC_SIZENS,
+            SelectionHit.TopLeft or SelectionHit.BottomRight => Native.IDC_SIZENWSE,
+            SelectionHit.TopRight or SelectionHit.BottomLeft => Native.IDC_SIZENESW,
+            _ => state.Model.Phase == SelectionPhase.Selected ? Native.IDC_ARROW : Native.IDC_CROSS,
+        };
+    }
+
+    // ── 绘制 ────────────────────────────────────────────────────────
 
     private void Paint(IntPtr hwnd, OverlayState state)
     {
-        var hdc = Native.BeginPaint(hwnd, out var ps);
+        var windowDc = Native.BeginPaint(hwnd, out var ps);
         try
         {
-            var full = ps.rcPaint;
+            var model = state.Model;
 
-            // 遮罩已由 LWA_ALPHA 提供，这里只画交互元素。
-            if (state.ToolbarVisible)
+            // snapkit M1：冻结帧模式 —— 先在后备缓冲上合成背景（高亮区原亮度），
+            // 再画交互元素，最后一次性拷到窗口。非冻结帧模式遮罩由 LWA_ALPHA 提供。
+            var hdc = state.Backdrop?.BeginFrame(model.Highlight) ?? windowDc;
+
+            if (state.Backdrop is null && model.Phase == SelectionPhase.Idle)
             {
-                // 操作栏模式：保留选区框 + 画动作按钮排（不再画十字准线）。
-                DrawSelection(hdc, state.NormalizedSelection());
-                DrawToolbar(hdc, state);
+                DrawCrosshair(hdc, state);
             }
-            else
+
+            using (var graphics = Graphics.FromHdc(hdc))
             {
-                DrawCrosshair(hdc, state, in full);
-                if (state.IsDragging)
+                graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+                if (model.Selection is { IsEmpty: false } selection)
                 {
-                    DrawSelection(hdc, state.NormalizedSelection());
+                    // 已提交的标注在标注层里（BeginFrame 已画上），这里只补正在画的那一笔，
+                    // 或正在拖动的那个（拖动期间它不在标注层里）。
+                    if (state.Annotations.Draft() is { } draft)
+                    {
+                        DrawDraft(graphics, state, selection, draft);
+                    }
+                    else if (state.Annotations.IsMoving && state.Annotations.Selected is { } moving)
+                    {
+                        DrawDraft(graphics, state, selection, moving);
+                    }
+
+                    if (state.Annotations.Selected is { } selectedAnnotation && !state.Annotations.IsDrafting)
+                    {
+                        DrawAnnotationSelection(graphics, selection, selectedAnnotation);
+                    }
+
+                    // 锁定后（已开始标注）不再显示拉伸手柄。
+                    var handles = model.Phase != SelectionPhase.Drawing && !model.IsLocked;
+                    DrawSelection(graphics, selection, handles);
+                    DrawSizeLabel(graphics, state, selection);
+                }
+                else if (model.HoverTarget is { } hover)
+                {
+                    DrawSelection(graphics, hover, handles: false);
+                }
+
+                if (state.Toolbar is { } toolbar)
+                {
+                    ToolbarPainter.Draw(graphics, toolbar, state.Options.ToolbarItems!, state.ToolbarHover,
+                        state.ScreenWidth, state.Annotations.ActiveTool, state.Annotations.CanUndo);
+
+                    if (state.OptionsBar is { } optionsBar)
+                    {
+                        ToolbarPainter.DrawOptions(graphics, optionsBar, state.Annotations,
+                            state.OptionsHoverSize, state.OptionsHoverColor);
+                    }
                 }
             }
+
+            if (ShowsMagnifier(state))
+            {
+                DrawMagnifier(hdc, state);
+            }
+
+            state.Backdrop?.Present(windowDc);
         }
         finally
         {
@@ -438,165 +1095,278 @@ public sealed class SelectionOverlay : IDisposable
         }
     }
 
-    private static void DrawCrosshair(IntPtr hdc, OverlayState state, in Native.RECT full)
+    /// <summary>
+    /// 正在画的那一笔的实时预览（GDI+，裁剪在选区内）。提交后由配方渲染器重画进标注层，
+    /// 矩形、椭圆、画笔、马赛克与最终输出一致；箭头预览是直线加箭头帽，提交后变成渲染器的锥形箭头。
+    /// </summary>
+    private static void DrawDraft(Graphics g, OverlayState state, PixelRect selection, Ta.Core.Agent.AnnotationOperation draft)
+    {
+        var saved = g.Save();
+        try
+        {
+            g.SetClip(new Rectangle(selection.Left, selection.Top, selection.Width, selection.Height));
+            g.TranslateTransform(selection.Left, selection.Top);
+
+            switch (draft.Type)
+            {
+                case Ta.Core.Agent.AnnotationOperationType.Rectangle:
+                case Ta.Core.Agent.AnnotationOperationType.Ellipse:
+                {
+                    var shape = draft.RectShape!;
+                    using var pen = new Pen(ToolbarPainter.ToColor(shape.Color), (float)shape.LineWidth);
+                    var r = shape.Rect;
+                    if (draft.Type == Ta.Core.Agent.AnnotationOperationType.Rectangle)
+                    {
+                        g.DrawRectangle(pen, (float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+                    }
+                    else
+                    {
+                        g.DrawEllipse(pen, (float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
+                    }
+
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Arrow:
+                {
+                    var arrow = draft.Arrow!;
+                    using var pen = new Pen(ToolbarPainter.ToColor(arrow.Color), (float)arrow.LineWidth)
+                    {
+                        StartCap = System.Drawing.Drawing2D.LineCap.Round,
+                        CustomEndCap = new System.Drawing.Drawing2D.AdjustableArrowCap(3, 3),
+                    };
+                    g.DrawLine(pen, (float)arrow.Start.X, (float)arrow.Start.Y, (float)arrow.End.X, (float)arrow.End.Y);
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Pen:
+                {
+                    var stroke = draft.Stroke!;
+                    using var brush = new SolidBrush(ToolbarPainter.ToColor(stroke.Color));
+                    DrawPolyline(g, brush, stroke.Points, stroke.LineWidth);
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Mosaic:
+                {
+                    var mosaic = draft.Mosaic!;
+                    if (state.MosaicPreview is null)
+                    {
+                        EnsureMosaicPreview(state);
+                    }
+
+                    if (state.MosaicPreview is { } texture && mosaic.Points is { } points)
+                    {
+                        DrawPolyline(g, texture, points, mosaic.LineWidth);
+                    }
+
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Sticker:
+                {
+                    var sticker = draft.Sticker!;
+                    var size = (int)Math.Round(sticker.Size);
+                    if (ToolbarPainter.EmojiImage(sticker.Emoji, size) is { } image)
+                    {
+                        g.DrawImage(image,
+                            (float)(sticker.Center.X - size / 2.0), (float)(sticker.Center.Y - size / 2.0), size, size);
+                    }
+
+                    break;
+                }
+
+                case Ta.Core.Agent.AnnotationOperationType.Text:
+                {
+                    var text = draft.Text!;
+                    using var font = new Font("Microsoft YaHei", (float)text.FontSize, FontStyle.Regular, GraphicsUnit.Pixel);
+                    using var brush = new SolidBrush(ToolbarPainter.ToColor(text.Color));
+                    var lineHeight = (float)(text.FontSize * 1.2);
+                    var lines = text.Text.Split('\n');
+                    for (var i = 0; i < lines.Length; i++)
+                    {
+                        g.DrawString(lines[i], font, brush, (float)text.Origin.X, (float)text.Origin.Y + i * lineHeight);
+                    }
+
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            g.Restore(saved);
+        }
+    }
+
+    /// <summary>选中标注的虚线外框（snapkit M3b）。</summary>
+    private static void DrawAnnotationSelection(Graphics g, PixelRect selection, Ta.Core.Agent.AnnotationOperation op)
+    {
+        var b = AnnotationGeometry.Bounds(op);
+        using var pen = new Pen(Color.FromArgb(230, 0, 122, 255), 1) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+        g.DrawRectangle(pen,
+            (float)(selection.Left + b.X - 3), (float)(selection.Top + b.Y - 3),
+            (float)(b.Width + 6), (float)(b.Height + 6));
+    }
+
+    private static void DrawPolyline(Graphics g, Brush brush, Ta.Core.Agent.AnnotationPoint[] points, double width)
+    {
+        if (points.Length == 1)
+        {
+            var p = points[0];
+            var radius = (float)(width / 2);
+            g.FillEllipse(brush, (float)p.X - radius, (float)p.Y - radius, radius * 2, radius * 2);
+            return;
+        }
+
+        using var pen = new Pen(brush, (float)width)
+        {
+            StartCap = System.Drawing.Drawing2D.LineCap.Round,
+            EndCap = System.Drawing.Drawing2D.LineCap.Round,
+            LineJoin = System.Drawing.Drawing2D.LineJoin.Round,
+        };
+        g.DrawLines(pen, points.Select(p => new PointF((float)p.X, (float)p.Y)).ToArray());
+    }
+
+    /// <summary>放大镜在框选前、框选中、拉手柄时显示（平移选区时不显示，对标微信）。</summary>
+    private static bool ShowsMagnifier(OverlayState state) =>
+        state.Backdrop is not null
+        && state.Model.Phase switch
+        {
+            SelectionPhase.Idle or SelectionPhase.Drawing => true,
+            SelectionPhase.Adjusting => state.Model.AdjustingHit != SelectionHit.Move,
+            _ => false,
+        };
+
+    private static void DrawCrosshair(IntPtr hdc, OverlayState state)
     {
         var pen = Native.CreatePen(Native.PS_SOLID, 1, Native.AccentColorRef);
         var old = Native.SelectObject(hdc, pen);
 
-        Native.MoveToEx(hdc, full.left, state.Cursor.y, IntPtr.Zero);
-        Native.LineTo(hdc, full.right, state.Cursor.y);
+        Native.MoveToEx(hdc, 0, state.Cursor.y, IntPtr.Zero);
+        Native.LineTo(hdc, state.ScreenWidth, state.Cursor.y);
 
-        Native.MoveToEx(hdc, state.Cursor.x, full.top, IntPtr.Zero);
-        Native.LineTo(hdc, state.Cursor.x, full.bottom);
+        Native.MoveToEx(hdc, state.Cursor.x, 0, IntPtr.Zero);
+        Native.LineTo(hdc, state.Cursor.x, state.ScreenHeight);
 
         Native.SelectObject(hdc, old);
         Native.DeleteObject(pen);
     }
 
-    private void EnterToolbarMode(OverlayState state)
-    {
-        state.FinishedSelection = state.NormalizedSelection();
-        LayoutToolbar(state);
-        OverlayTrace.Write(
-            $"进入操作栏 按钮数={state.ToolbarButtons.Count} 选区={state.FinishedSelection.Width}x{state.FinishedSelection.Height}");
-        state.ToolbarVisible = true;
-        state.ToolbarHover = -1;
-        Invalidate(state);
-    }
+    private static readonly Color Accent = Color.FromArgb(255, 0, 128, 255);
 
-    /// <summary>布局动作按钮：水平排列，选区下方；越出屏幕则翻到选区上方。</summary>
-    private static void LayoutToolbar(OverlayState state)
+    /// <summary>选区框（空心，不盖住选区内容）+ 可选的 8 个手柄。</summary>
+    private static void DrawSelection(Graphics graphics, PixelRect r, bool handles)
     {
-        state.ToolbarButtons.Clear();
-        var actions = state.Options.ToolbarActions;
-        if (actions is null || actions.Count == 0)
+        using var pen = new Pen(Accent, 2);
+        graphics.DrawRectangle(pen, r.Left, r.Top, r.Width - 1, r.Height - 1);
+
+        if (!handles)
         {
             return;
         }
 
-        const int buttonWidth = 48;
-        const int buttonHeight = 32;
-        const int gap = 3;
-        const int padding = 5;
-
-        var totalWidth = padding * 2 + actions.Count * buttonWidth + (actions.Count - 1) * gap;
-        var sel = state.FinishedSelection;
-
-        var x = sel.left + (sel.Width - totalWidth) / 2;
-        x = Math.Max(4, Math.Min(x, state.ScreenWidth - totalWidth - 4));
-
-        var y = sel.bottom + 10;
-        if (y + buttonHeight + padding * 2 > state.ScreenHeight)
+        const int size = 6;
+        var midX = r.Left + r.Width / 2;
+        var midY = r.Top + r.Height / 2;
+        using var fill = new SolidBrush(Accent);
+        foreach (var (x, y) in new[]
+                 {
+                     (r.Left, r.Top), (midX, r.Top), (r.Right, r.Top),
+                     (r.Left, midY), (r.Right, midY),
+                     (r.Left, r.Bottom), (midX, r.Bottom), (r.Right, r.Bottom),
+                 })
         {
-            y = Math.Max(4, sel.top - 10 - buttonHeight - padding * 2);
-        }
-
-        state.ToolbarBounds = new Native.RECT(x, y, x + totalWidth, y + buttonHeight + padding * 2);
-
-        for (var i = 0; i < actions.Count; i++)
-        {
-            var bx = x + padding + i * (buttonWidth + gap);
-            var by = y + padding;
-            state.ToolbarButtons.Add(
-                (new Native.RECT(bx, by, bx + buttonWidth, by + buttonHeight),
-                    actions[i].Label, actions[i].Action));
+            graphics.FillRectangle(fill, x - size / 2, y - size / 2, size, size);
         }
     }
 
-    /// <summary>绘制操作栏：深色圆角底 + 动作按钮（悬停高亮）。</summary>
-    private static void DrawToolbar(IntPtr hdc, OverlayState state)
+    /// <summary>选区左上角上方的尺寸标签（放不下时放进选区内）。</summary>
+    private static void DrawSizeLabel(Graphics graphics, OverlayState state, PixelRect r)
     {
-        using var graphics = System.Drawing.Graphics.FromHdc(hdc);
-        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        var text = $"{r.Width} × {r.Height}";
+        var size = graphics.MeasureString(text, LabelFont);
+        var width = (int)Math.Ceiling(size.Width) + 8;
+        var height = (int)Math.Ceiling(size.Height) + 2;
 
-        var bounds = state.ToolbarBounds;
-        var rect = new RectangleF(bounds.left, bounds.top, bounds.Width, bounds.Height);
-        using var path = RoundedRectPath(rect, 10);
-        using var background = new SolidBrush(System.Drawing.Color.FromArgb(246, 24, 24, 30));
+        var x = Math.Clamp(r.Left, 0, Math.Max(0, state.ScreenWidth - width));
+        var y = r.Top - height - 4;
+        if (y < 0)
+        {
+            y = r.Top + 4;
+        }
+
+        var box = new RectangleF(x, y, width, height);
+        using var path = ToolbarPainter.RoundedRect(box, 3);
+        using var background = new SolidBrush(Color.FromArgb(200, 0, 0, 0));
         graphics.FillPath(background, path);
-        using var outline = new Pen(System.Drawing.Color.FromArgb(60, 255, 255, 255), 1);
-        graphics.DrawPath(outline, path);
-
-        using var font = new Font("Microsoft YaHei", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-        for (var i = 0; i < state.ToolbarButtons.Count; i++)
-        {
-            var (buttonRect, label, _) = state.ToolbarButtons[i];
-            var hovered = i == state.ToolbarHover;
-            var buttonBounds = new RectangleF(buttonRect.left, buttonRect.top,
-                buttonRect.Width, buttonRect.Height);
-
-            if (hovered)
-            {
-                using var hoverBrush = new SolidBrush(System.Drawing.Color.FromArgb(210, 200, 60, 50));
-                using var hoverPath = RoundedRectPath(buttonBounds, 7);
-                graphics.FillPath(hoverBrush, hoverPath);
-            }
-
-            using var textBrush = new SolidBrush(
-                hovered ? System.Drawing.Color.White : System.Drawing.Color.FromArgb(225, 235, 240));
-            var format = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-                FormatFlags = StringFormatFlags.NoWrap,
-            };
-            graphics.DrawString(label, font, textBrush, buttonBounds, format);
-        }
+        graphics.DrawString(text, LabelFont, Brushes.White, x + 4, y + 1);
     }
 
-    /// <summary>连续圆角矩形路径（GDI+）。</summary>
-    private static System.Drawing.Drawing2D.GraphicsPath RoundedRectPath(RectangleF bounds, float radius)
+    /// <summary>放大镜 + 坐标与颜色信息，放在光标右下方，越界时翻到另一侧。</summary>
+    private static void DrawMagnifier(IntPtr hdc, OverlayState state)
     {
-        var path = new System.Drawing.Drawing2D.GraphicsPath();
-        var diameter = radius * 2;
-        if (diameter <= 0)
+        var backdrop = state.Backdrop!;
+        var cx = state.Cursor.x;
+        var cy = state.Cursor.y;
+
+        const int zoomSize = ZoomSource * ZoomFactor;
+        const int infoHeight = 46;
+        const int offset = 20;
+
+        var x = cx + offset;
+        var y = cy + offset;
+        if (x + zoomSize > state.ScreenWidth)
         {
-            path.AddRectangle(bounds);
-            return path;
+            x = cx - offset - zoomSize;
         }
 
-        path.AddArc(bounds.X, bounds.Y, diameter, diameter, 180, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Y, diameter, diameter, 270, 90);
-        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(bounds.X, bounds.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
-
-    private static int HitTestToolbar(OverlayState state, Native.POINT point)
-    {
-        for (var i = 0; i < state.ToolbarButtons.Count; i++)
+        if (y + zoomSize + infoHeight > state.ScreenHeight)
         {
-            var r = state.ToolbarButtons[i].Rect;
-            if (point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom)
-            {
-                return i;
-            }
+            y = cy - offset - zoomSize - infoHeight;
         }
 
-        return -1;
-    }
+        var zoom = new Native.RECT(x, y, x + zoomSize, y + zoomSize);
+        backdrop.DrawZoom(hdc, zoom, cx, cy, ZoomSource);
 
-    private static void DrawSelection(IntPtr hdc, Native.RECT rect)
-    {
-        // 空心矩形（NULL_BRUSH），不盖住选区内的真实内容。
-        var oldBrush = Native.SelectObject(hdc, Native.GetStockObject(Native.NULL_BRUSH));
-        var pen = Native.CreatePen(Native.PS_SOLID, 2, Native.AccentColorRef);
-        var oldPen = Native.SelectObject(hdc, pen);
+        backdrop.TryGetPixel(cx, cy, out var r, out var g, out var b);
 
-        Native.Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
+        using var graphics = Graphics.FromHdc(hdc);
 
-        Native.SelectObject(hdc, oldPen);
-        Native.SelectObject(hdc, oldBrush);
-        Native.DeleteObject(pen);
+        // 中心像素的十字辅助线 + 中心像素框。
+        var center = (ZoomSource / 2) * ZoomFactor;
+        using (var guide = new SolidBrush(Color.FromArgb(110, 0, 128, 255)))
+        {
+            graphics.FillRectangle(guide, x, y + center, zoomSize, ZoomFactor);
+            graphics.FillRectangle(guide, x + center, y, ZoomFactor, zoomSize);
+        }
+
+        using (var outline = new Pen(Color.White, 1))
+        {
+            graphics.DrawRectangle(outline, x + center, y + center, ZoomFactor - 1, ZoomFactor - 1);
+            graphics.DrawRectangle(outline, x, y, zoomSize - 1, zoomSize - 1);
+        }
+
+        var info = new RectangleF(x, y + zoomSize, zoomSize, infoHeight);
+        using (var background = new SolidBrush(Color.FromArgb(220, 0, 0, 0)))
+        {
+            graphics.FillRectangle(background, info);
+        }
+
+        using (var swatch = new SolidBrush(Color.FromArgb(r, g, b)))
+        {
+            graphics.FillRectangle(swatch, x + 6, y + zoomSize + 6, 12, 12);
+        }
+
+        graphics.DrawString($"#{r:X2}{g:X2}{b:X2}  ({cx + state.ScreenOriginX}, {cy + state.ScreenOriginY})",
+            LabelFont, Brushes.White, x + 22, y + zoomSize + 4);
+        graphics.DrawString("按 C 复制色值", LabelFont, Brushes.Gainsboro, x + 6, y + zoomSize + 24);
     }
 
     private static void Invalidate(OverlayState state)
     {
         var full = new Native.RECT(0, 0, state.ScreenWidth, state.ScreenHeight);
         // bErase 必须为 true：否则重绘不擦背景，1px 准线在鼠标扫过的每个
-        // 位置堆积成巨型十字带（实测：HDR 屏上还带过曝发光）。
+        // 位置堆积成巨型十字带（实测：HDR 屏上还带过曝发光）。冻结帧模式下擦除被 WM_ERASEBKGND 跳过。
         Native.InvalidateRect(state.Hwnd, in full, true);
     }
 
@@ -637,7 +1407,7 @@ public sealed class SelectionOverlay : IDisposable
                     var wc = new Native.WNDCLASSEXW
                     {
                         cbSize = (uint)sizeof(Native.WNDCLASSEXW),
-                        style = 0x0003,   // CS_HREDRAW | CS_VREDRAW
+                        style = 0x0003 | 0x0008,   // CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS（双击完成）
                         lpfnWndProc = _classWndProc,
                         cbClsExtra = 0,
                         cbWndExtra = 0,
@@ -654,7 +1424,7 @@ public sealed class SelectionOverlay : IDisposable
                     {
                         // 已注册（ERROR_CLASS_ALREADY_EXISTS）时视为成功 ——
                         // 静态类名在多次 Show 之间复用是预期行为。
-                        if (Marshal.GetLastWin32Error() != 1410)
+                        if (Marshal.GetLastWin32Error() != Native.ERROR_CLASS_ALREADY_EXISTS)
                         {
                             throw new InvalidOperationException(
                                 $"RegisterClassEx 失败，Win32 错误 {Marshal.GetLastWin32Error()}");
@@ -688,7 +1458,7 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         _disposed = true;
-        _hook.Dispose();
+        _hook?.Dispose();
         _ready.Dispose();
     }
 }

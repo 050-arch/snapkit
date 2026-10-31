@@ -17,6 +17,21 @@ public class BoundingBoxNormalizationTests
     private const int Height = 100;
 
     [Fact]
+    public void 换回左上原点后与原始像素位置一致()
+    {
+        // snapkit M4：译文回写渲染器要左上原点。像素 (40, 20, 60, 30) 归一化再换回，
+        // 应得到 (0.2, 0.2, 0.3, 0.3)，而不是上下颠倒的 (0.2, 0.5, …)。
+        var box = NormalizedRect.FromImagePixels(40, 20, 60, 30, Width, Height);
+
+        var (left, top, width, height) = box.ToTopLeft();
+
+        Assert.Equal(0.2, left, 10);
+        Assert.Equal(0.2, top, 10);
+        Assert.Equal(0.3, width, 10);
+        Assert.Equal(0.3, height, 10);
+    }
+
+    [Fact]
     public void 左上角像素矩形换算到归一化左上角()
     {
         // WinRT: x=0, y=0, w=20, h=10（图像左上角的 20×10 块）

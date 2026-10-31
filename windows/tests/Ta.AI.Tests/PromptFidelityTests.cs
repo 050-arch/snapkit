@@ -95,8 +95,9 @@ public class PromptFidelityTests
         Assert.Equal(expected, handler.Single.Text("messages.0.content"));
     }
 
+    /// <summary>Mac 原文 + snapkit O1 的逐行对译约束（每项单独翻译、不合并，网址代码大小写原样）。</summary>
     [Fact]
-    public async Task TranslateSegmentsPromptMatchesMacVerbatim()
+    public async Task TranslateSegmentsPromptIsMacPlusLineByLineRules()
     {
         var handler = new RecordingHandler();
         handler.Enqueue(RecordingHandler.ChatCompletion("{\"translations\":[{\"id\":0,\"text\":\"a\"},{\"id\":1,\"text\":\"b\"}]}"));
@@ -113,6 +114,11 @@ public class PromptFidelityTests
         var expected = string.Join(
             "\n",
             "Translate every JSON item's text from 英文 to 简体中文.",
+            "Each item is one line (or one column cell) read from a screenshot. Translate each item on its own:",
+            "never merge items, split an item, or move words between items, even when a sentence continues on the next item.",
+            "Keep URLs, file paths, email addresses, code, commands, version numbers, numbers, product and brand names,",
+            "and ALL-CAPS acronyms exactly as written, with the same letter case. Keep the item's leading bullets and symbols.",
+            "If an item has nothing to translate, return its text unchanged.",
             "Return valid JSON only in this exact shape: {\"translations\":[{\"id\":0,\"text\":\"...\"}]}.",
             "Preserve every id exactly once and keep short UI labels concise. Do not add explanations.",
             string.Empty,
@@ -162,7 +168,7 @@ public class PromptFidelityTests
     [Fact]
     public void VisionConnectionTestPromptMatchesMac()
         => Assert.Equal(
-            "这是拓的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。",
+            "这是 snapkit 的连接测试图片。请只回复你在图片中看到的英文单词和数字，不要添加解释。",
             MultimodalConnectionTest.Prompt);
 
     [Fact]

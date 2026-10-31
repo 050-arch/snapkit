@@ -8,7 +8,8 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Ta.Settings</RootNamespace>
-    <AssemblyName>Ta.Settings</AssemblyName>
+    <!-- snapkit M6：设置窗文件名 snapkit.Settings.exe（命名空间仍为 Ta.Settings）。 -->
+    <AssemblyName>snapkit.Settings</AssemblyName>
 
     <!--
       整个设置界面全部用 C# 代码构造（不使用任何 .xaml 文件）。
@@ -22,11 +23,25 @@
     <StartupObject>Ta.Settings.Program</StartupObject>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
       <!--
-        exe 图标。它是二进制产物、仓库不提交；用 tools/make_appicon.py 从
-        Resources/Brand/Ta-AppIcon.png 生成。缺失时不设图标（仍能正常构建）。
+        exe 图标：snapkit 图标（M6），用 windows/tools/MakeIcon 生成。缺失时不设图标（仍能正常构建）。
       -->
       <ApplicationIcon Condition="Exists('..\..\assets\app.ico')">..\..\assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      snapkit M5：Agent 页的“立即清理”“清除记录”直接操作 Shell 写下的真实审计文件与截图缓存，
+      复用 Ta.AgentBridge 的存储实现（它只依赖 Ta.Core）。
+    -->
+    <ProjectReference Include="..\Ta.AgentBridge\Ta.AgentBridge.csproj" />
+    <!-- snapkit：测试连接用主程序同一套 Provider 客户端（四套协议）。 -->
+    <ProjectReference Include="..\Ta.AI\Ta.AI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- snapkit M6：品牌图标内嵌进程序集，打包后不依赖仓库里的 Resources 目录。 -->
+    <EmbeddedResource Include="..\..\assets\snapkit-256.png" LogicalName="snapkit.BrandIcon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <!--

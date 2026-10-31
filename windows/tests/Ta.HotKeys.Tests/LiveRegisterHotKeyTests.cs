@@ -275,6 +275,46 @@ public sealed class LiveRegisterHotKeyTests
         Assert.Contains("已被系统或其他应用占用", conflict.Message);
     }
 
+    [Fact]
+    [Trait("Category", "Live")]
+    public void RegisterAgainSucceedsOnceTheOtherHolderLetsGo()
+    {
+        // snapkit：两个 snapkit 实例抢 Alt+A，先起的占着、后起的失败；先起的退出后，
+        // 后起的再注册一次必须能拿到，且失败那次不能留下注册了一半的快捷键。
+        Assert.True(RuntimeInformation.IsOSPlatform(OSPlatform.Windows), "真机热键用例需要 Windows。");
+
+        using var host = new HotKeyMessageHost();
+        var combos = FindFreeCombos(host.WindowHandle, GlobalHotKeyActions.All.Count);
+        Assert.True(
+            combos.Count == GlobalHotKeyActions.All.Count,
+            $"只找到 {combos.Count} 个空闲组合，无法复现冲突。");
+
+        var preferences = new HotKeyPreferences(new InMemorySettingsStore());
+        ReplaceAllSix(preferences, combos);
+
+        using var otherHost = new HotKeyMessageHost();
+        var holder = new Win32HotKeyRegistrar(otherHost.WindowHandle);
+        holder.Register(9002, combos[2]);
+
+        var registrar = new Win32HotKeyRegistrar(host.WindowHandle);
+        var manager = new GlobalHotKeyManager(preferences, registrar);
+        try
+        {
+            Assert.Throws<HotKeyRegistrationException>(() => manager.Register(_ => { }));
+            Assert.Empty(registrar.RegisteredIds);
+
+            holder.UnregisterAll();
+            manager.Register(_ => { });
+
+            Assert.Equal(GlobalHotKeyActions.All.Count, registrar.RegisteredIds.Count);
+        }
+        finally
+        {
+            holder.UnregisterAll();
+            manager.Dispose();
+        }
+    }
+
     private static bool WaitForHotKey(HotKeyMessageHost host, TimeSpan timeout)
     {
         var deadline = Stopwatch.StartNew();

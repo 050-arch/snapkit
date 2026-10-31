@@ -89,7 +89,20 @@ public sealed class GlobalHotKeyManager : IDisposable
         _preferences.DidChange += OnPreferencesDidChange;
 
         var shortcuts = _preferences.AllShortcuts();
-        RegisterShortcuts(shortcuts);
+
+        // snapkit：允许再次调用（启动时注册失败后重试），先清掉本进程已注册的。
+        _registrar.UnregisterAll();
+        try
+        {
+            RegisterShortcuts(shortcuts);
+        }
+        catch (HotKeyRegistrationException)
+        {
+            // snapkit：失败时不留下注册了一半的快捷键，下次重试才能从干净状态开始。
+            _registrar.UnregisterAll();
+            throw;
+        }
+
         lock (_gate) _lastSuccessful = shortcuts;
     }
 

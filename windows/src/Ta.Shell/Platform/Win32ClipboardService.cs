@@ -29,6 +29,7 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
     private const uint CF_DIB = 8;
     private const uint CF_HDROP = 15;
     private const uint CF_PNG = 17;   // "PNG" 注册格式，可用 RegisterClipboardFormat("PNG")
+    private const int MaxOpenAttempts = 10;
     private uint _pngFormat;
     private bool _disposed;
 
@@ -152,40 +153,98 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
         }
     }
 
+    /// <summary>
+    /// snapkit：同时写 CF_DIB 和 "PNG" 两种格式。上游只写 "PNG"，微信、飞书、QQ、
+    /// Word、画图等读的是 CF_DIB（系统再据此合成 CF_BITMAP / CF_DIBV5），只有 PNG 时
+    /// 它们粘贴不出任何东西。CF_DIB 放在前面，按“越通用越靠前”的约定。
+    /// </summary>
     private void WritePng(byte[] png)
     {
         var format = _pngFormat != 0 ? _pngFormat : (_pngFormat = RegisterClipboardFormatW("PNG"));
 
-        var handle = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)png.Length);
+        var dib = AllocCopy(BuildDib(png));
+        IntPtr pngHandle;
+        try
+        {
+            pngHandle = AllocCopy(png);
+        }
+        catch
+        {
+            GlobalFree(dib);
+            throw;
+        }
+
+        CommitToClipboard((CF_DIB, dib), (format, pngHandle));
+    }
+
+    /// <summary>
+    /// PNG → CF_DIB：BITMAPINFOHEADER（40 字节，24 位，BI_RGB）+ 自下而上的 BGR 行，
+    /// 每行补齐到 4 字节。24 位是所有程序都认的写法；截图本身不透明，不需要 alpha。
+    /// </summary>
+    public static byte[] BuildDib(byte[] png)
+    {
+        using var stream = new MemoryStream(png, writable: false);
+        using var source = new System.Drawing.Bitmap(stream);
+        var width = source.Width;
+        var height = source.Height;
+        var stride = (width * 3 + 3) & ~3;
+        const int headerSize = 40;
+        var dib = new byte[headerSize + stride * height];
+
+        BitConverter.TryWriteBytes(dib.AsSpan(0), headerSize);  // biSize
+        BitConverter.TryWriteBytes(dib.AsSpan(4), width);       // biWidth
+        BitConverter.TryWriteBytes(dib.AsSpan(8), height);      // biHeight > 0：自下而上
+        BitConverter.TryWriteBytes(dib.AsSpan(12), (short)1);   // biPlanes
+        BitConverter.TryWriteBytes(dib.AsSpan(14), (short)24);  // biBitCount
+        BitConverter.TryWriteBytes(dib.AsSpan(20), stride * height); // biSizeImage；biCompression = BI_RGB = 0
+
+        var data = source.LockBits(
+            new System.Drawing.Rectangle(0, 0, width, height),
+            System.Drawing.Imaging.ImageLockMode.ReadOnly,
+            System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        try
+        {
+            var row = new byte[Math.Abs(data.Stride)];
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
+                Buffer.BlockCopy(row, 0, dib, headerSize + (height - 1 - y) * stride, width * 3);
+            }
+        }
+        finally
+        {
+            source.UnlockBits(data);
+        }
+
+        return dib;
+    }
+
+    /// <summary>把字节复制进一块可移动的全局内存，供 SetClipboardData 接管。</summary>
+    private static IntPtr AllocCopy(byte[] bytes)
+    {
+        var handle = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
         if (handle == IntPtr.Zero)
         {
             throw new OutOfMemoryException("分配剪贴板图片内存失败。");
         }
 
-        try
-        {
-            var target = GlobalLock(handle);
-            if (target == IntPtr.Zero)
-            {
-                throw new InvalidOperationException("GlobalLock 失败，无法写入剪贴板。");
-            }
-
-            try
-            {
-                Marshal.Copy(png, 0, target, png.Length);
-            }
-            finally
-            {
-                GlobalUnlock(handle);
-            }
-
-            CommitToClipboard(format, handle);
-        }
-        catch
+        var target = GlobalLock(handle);
+        if (target == IntPtr.Zero)
         {
             GlobalFree(handle);
-            throw;
+            throw new InvalidOperationException("GlobalLock 失败，无法写入剪贴板。");
         }
+
+        try
+        {
+            Marshal.Copy(bytes, 0, target, bytes.Length);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
+
+        return handle;
     }
 
     /// <summary>
@@ -194,10 +253,36 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
     /// <b>重试</b>是必要的：别的应用短时间占着剪贴板时 OpenClipboard 会失败，
     /// 这正是 Mac 版结果条里「剪贴板被其他应用占用」那条文案对应的真实场景。
     /// </summary>
-    private static void CommitToClipboard(uint format, IntPtr handle)
-    {
-        const int maxAttempts = 10;
+    /// 单一格式：失败时句柄仍归调用方，由调用方释放。
+    private static void CommitToClipboard(uint format, IntPtr handle) =>
+        CommitOnce(new[] { (format, handle) }, new bool[1], MaxOpenAttempts);
 
+    /// <summary>
+    /// 一次打开剪贴板写入多种格式。系统接管成功设置的句柄；没设置上的由本方法释放，
+    /// 所以调用方在调用后不再管任何句柄。
+    /// </summary>
+    private static void CommitToClipboard(params (uint Format, IntPtr Handle)[] items)
+    {
+        var owned = new bool[items.Length];
+
+        try
+        {
+            CommitOnce(items, owned, MaxOpenAttempts);
+        }
+        finally
+        {
+            for (var i = 0; i < items.Length; i++)
+            {
+                if (!owned[i])
+                {
+                    GlobalFree(items[i].Handle);
+                }
+            }
+        }
+    }
+
+    private static void CommitOnce((uint Format, IntPtr Handle)[] items, bool[] owned, int maxAttempts)
+    {
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             if (OpenClipboard(IntPtr.Zero))
@@ -210,14 +295,19 @@ public sealed class Win32ClipboardService : IClipboardService, IDisposable
                             $"EmptyClipboard 失败，Win32 错误 {Marshal.GetLastWin32Error()}。");
                     }
 
-                    if (SetClipboardData(format, handle) == IntPtr.Zero)
+                    for (var i = 0; i < items.Length; i++)
                     {
-                        // 失败：系统没有接管句柄，调用方仍要释放。
-                        throw new InvalidOperationException(
-                            $"SetClipboardData 失败，Win32 错误 {Marshal.GetLastWin32Error()}。");
+                        if (SetClipboardData(items[i].Format, items[i].Handle) == IntPtr.Zero)
+                        {
+                            // 失败：系统没有接管句柄，由外层释放。
+                            throw new InvalidOperationException(
+                                $"SetClipboardData 失败，Win32 错误 {Marshal.GetLastWin32Error()}。");
+                        }
+
+                        // 成功：系统已接管 handle，**绝不能**释放。
+                        owned[i] = true;
                     }
 
-                    // 成功：系统已接管 handle，**绝不能**释放。
                     return;
                 }
                 finally

@@ -9,7 +9,8 @@ public readonly record struct LayoutSegment(string Text, double Left, double Top
 }
 
 /// <summary>排好的一行：缩进、行前空行，以及这一行里从左到右的各段和段前空格。</summary>
-public sealed record LayoutRow(int Indent, bool BlankLineBefore, IReadOnlyList<LayoutItem> Items);
+/// <param name="Height">这一行文字框的高度（中位数），用来判断标题。</param>
+public sealed record LayoutRow(int Indent, bool BlankLineBefore, IReadOnlyList<LayoutItem> Items, double Height = 0);
 
 /// <param name="Segment">在输入列表里的下标。</param>
 /// <param name="SpacesBefore">与前一段之间的空格数（行首段为 0）。0 表示紧挨着。</param>
@@ -38,11 +39,13 @@ public sealed class ScreenTextLayout
     public const int MaximumSpaces = 24;
 
     private readonly IReadOnlyList<LayoutSegment> _segments;
+    private readonly double _unit;
 
-    private ScreenTextLayout(IReadOnlyList<LayoutSegment> segments, IReadOnlyList<LayoutRow> rows)
+    private ScreenTextLayout(IReadOnlyList<LayoutSegment> segments, IReadOnlyList<LayoutRow> rows, double unit = 1)
     {
         _segments = segments;
         Rows = rows;
+        _unit = unit;
     }
 
     public IReadOnlyList<LayoutRow> Rows { get; }
@@ -116,11 +119,176 @@ public sealed class ScreenTextLayout
             var indent = indentUnits < 1.5 ? 0 : Math.Min(MaximumSpaces, (int)Math.Round(indentUnits));
 
             var blankBefore = r > 0 && row.Top - rows[r - 1].Bottom > paragraphGap;
-            result.Add(new LayoutRow(indent, blankBefore, items));
+            result.Add(new LayoutRow(indent, blankBefore, items, row.MedianHeight(segments)));
         }
 
-        return new ScreenTextLayout(segments, result);
+        return new ScreenTextLayout(segments, result, unit);
     }
+
+    // ── 其他格式（snapkit O2）：结果窗里可切换，复制时按所选格式 ─────────────────
+
+    /// <summary>比正文行高这么多倍以上的单段行算标题。</summary>
+    public const double HeadingHeightRatio = 1.35;
+
+    /// <summary>
+    /// Tab 分列：同一行里的各段用一个 Tab 隔开（粘到 Excel / 表格软件里正好分列），
+    /// 空行照留，不加缩进。<paramref name="texts"/> 语义同 <see cref="Render(IReadOnlyList{string})"/>。
+    /// </summary>
+    public string RenderTabbed(IReadOnlyList<string?> texts)
+    {
+        var lines = new List<string>(Rows.Count * 2);
+        foreach (var row in Rows)
+        {
+            if (row.BlankLineBefore)
+            {
+                lines.Add(string.Empty);
+            }
+
+            lines.Add(string.Join("\t", row.Items.Select(item => TextAt(texts, item.Segment))));
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// Markdown：在不改文字的前提下补上结构标记，粘到 Notion / Obsidian / 飞书里成为对应格式。
+    /// <list type="bullet">
+    ///   <item>明显比正文大的单行 → 标题（# / ## / ###）；</item>
+    ///   <item>• · ● ▪ – - * 开头 → “- ”列表；“1.”“1、”“1)” 开头 → “1. ”有序列表；</item>
+    ///   <item>连续两行以上、段数相同且各列左边对齐 → Markdown 表格（首行作表头）；</item>
+    ///   <item>其余行原样，段与段之间留空行。加粗、颜色这类样式识别不出来。</item>
+    /// </list>
+    /// </summary>
+    public string RenderMarkdown(IReadOnlyList<string?> texts)
+    {
+        var bodyHeight = Median(Rows.Select(row => row.Height).Where(h => h > 0).ToList());
+        var tables = FindTables();
+        var lines = new List<string>(Rows.Count * 2);
+
+        for (var r = 0; r < Rows.Count; r++)
+        {
+            var row = Rows[r];
+            if (tables.TryGetValue(r, out var end))
+            {
+                if (lines.Count > 0 && lines[^1].Length > 0)
+                {
+                    lines.Add(string.Empty);
+                }
+
+                for (var t = r; t <= end; t++)
+                {
+                    lines.Add("| " + string.Join(" | ", Rows[t].Items.Select(item => TextAt(texts, item.Segment).Replace("|", "\\|"))) + " |");
+                    if (t == r)
+                    {
+                        lines.Add("|" + string.Concat(Enumerable.Repeat(" --- |", Rows[t].Items.Count)));
+                    }
+                }
+
+                lines.Add(string.Empty);
+                r = end;
+                continue;
+            }
+
+            if (row.BlankLineBefore && lines.Count > 0 && lines[^1].Length > 0)
+            {
+                lines.Add(string.Empty);
+            }
+
+            var text = RenderRowWithoutIndent(row, texts);
+            var ratio = bodyHeight > 0 ? row.Height / bodyHeight : 1;
+            if (row.Items.Count == 1 && ratio >= HeadingHeightRatio && text.Length <= 80)
+            {
+                var marks = ratio >= 1.9 ? "#" : ratio >= 1.6 ? "##" : "###";
+                if (lines.Count > 0 && lines[^1].Length > 0)
+                {
+                    lines.Add(string.Empty);
+                }
+
+                lines.Add($"{marks} {text}");
+                lines.Add(string.Empty);
+                continue;
+            }
+
+            lines.Add(MarkdownListItem(text, row.Indent));
+        }
+
+        while (lines.Count > 0 && lines[^1].Length == 0)
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
+        // 连续空行压成一个。
+        return System.Text.RegularExpressions.Regex.Replace(string.Join("\n", lines), "\n{3,}", "\n\n");
+    }
+
+    private string RenderRowWithoutIndent(LayoutRow row, IReadOnlyList<string?> texts)
+    {
+        var builder = new System.Text.StringBuilder();
+        for (var k = 0; k < row.Items.Count; k++)
+        {
+            var text = TextAt(texts, row.Items[k].Segment);
+            if (k > 0)
+            {
+                builder.Append(row.Items[k].SpacesBefore >= 2 ? "   " : row.Items[k].SpacesBefore == 1 || (IsWordChar(builder[^1]) && text.Length > 0 && IsWordChar(text[0])) ? " " : string.Empty);
+            }
+
+            builder.Append(text);
+        }
+
+        return builder.ToString().Trim();
+    }
+
+    /// <summary>列表项换成 Markdown 写法；有缩进的续行缩进两格（挂在上一项下面）。</summary>
+    private static string MarkdownListItem(string text, int indent)
+    {
+        var bullet = System.Text.RegularExpressions.Regex.Match(text, @"^[•·●▪◦‣–\-\*]\s*(?<rest>.+)$");
+        if (bullet.Success)
+        {
+            return "- " + bullet.Groups["rest"].Value;
+        }
+
+        var numbered = System.Text.RegularExpressions.Regex.Match(text, @"^(?<n>\d{1,3})[.、)）]\s*(?<rest>.+)$");
+        if (numbered.Success)
+        {
+            return $"{numbered.Groups["n"].Value}. {numbered.Groups["rest"].Value}";
+        }
+
+        // 行首的 # > 会被当成 Markdown 标记，转义掉，保住原文。
+        var escaped = text.StartsWith('#') || text.StartsWith('>') ? "\\" + text : text;
+        return indent >= 2 ? "  " + escaped : escaped;
+    }
+
+    /// <summary>表格：连续 ≥ 2 行、段数相同（≥ 2）、各列左边位置相差不超过 3 个半角宽。返回 起始行 → 结束行。</summary>
+    private Dictionary<int, int> FindTables()
+    {
+        var tables = new Dictionary<int, int>();
+        var r = 0;
+        while (r < Rows.Count)
+        {
+            var columns = Rows[r].Items.Count;
+            var end = r;
+            while (columns >= 2
+                   && end + 1 < Rows.Count
+                   && Rows[end + 1].Items.Count == columns
+                   && ColumnsAlign(Rows[r], Rows[end + 1]))
+            {
+                end++;
+            }
+
+            if (end > r)
+            {
+                tables[r] = end;
+            }
+
+            r = end + 1;
+        }
+
+        return tables;
+    }
+
+    private bool ColumnsAlign(LayoutRow a, LayoutRow b) =>
+        a.Items.Zip(b.Items).All(pair =>
+            Math.Abs(_segments[pair.First.Segment].Left - _segments[pair.Second.Segment].Left) <= 3 * _unit);
 
     /// <summary>
     /// 用同一份排版输出另一组文字（例如译文）：<paramref name="texts"/> 与构建时的段一一对应，

@@ -397,6 +397,12 @@ public sealed class FakePinController : IPinController
         Calls.Add("Pin");
     }
 
+    public void PinOver(RgbaBitmap image, CaptureSelection selection)
+    {
+        Pinned.Add((image.Width, image.Height));
+        Calls.Add("PinOver");
+    }
+
     public bool PinFromClipboard()
     {
         Calls.Add("PinFromClipboard");

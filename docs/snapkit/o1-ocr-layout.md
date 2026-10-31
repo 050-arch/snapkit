@@ -42,6 +42,31 @@ Extract text (取字) and translate (翻译) came back unusable (user test, 2026
    - SoMark's free public endpoint is filled in only after a warning dialog: the screenshot is uploaded, there is no privacy statement, and requests queue.
    - OXR merges wrapped lines into paragraphs, so it is meant for documents and tables, not for 1:1 screenshots.
 
+## O2: formats, a resizable result window, and a readable in-place translation
+
+User feedback after O1: the layout is right. They wanted a choice of copy format and a resizable result window, and they asked what the "mosaic" image shown during translation was.
+
+1. **Copy formats** (buttons at the bottom left of the result window: 纯文本 / Markdown / 表格).
+   - 纯文本 (default) is O1's 1:1 layout.
+   - Markdown (`ScreenTextLayout.RenderMarkdown`) adds structure:
+     - A single line at least 1.35× the body line height becomes a heading (#, ## or ### by size).
+     - A line starting with • · ● ▪ – - * becomes `- `, and `1.` `1、` `1)` becomes `1. `.
+     - Two or more consecutive rows with the same number of left-aligned columns become a table.
+     - A `#` or `>` at the start of a plain line is escaped.
+     - Bold and colour cannot be detected from OCR.
+   - 表格 (`RenderTabbed`) joins the cells of a row with a tab, for Excel.
+   - Clicking a format shows it, copies it (for translations only the translation part), and remembers it in `resultTextFormat`. The next extraction or translation is copied in that format straight away.
+   - Results without layout (AI recognition, whole-text translation, errors) show no format buttons.
+2. **Resizable result window.** The window covered its own frame, so edges could not be dragged. All four edges and corners now resize it, with a minimum of 560 × 300. Position and size are saved in `resultWindowBounds` and reused when they are still on a monitor.
+3. **The "mosaic" was the in-place translation image, and it was broken in three ways inherited from upstream:**
+   - `TextOutW` draws from the top of the character cell by default, but the code passed the baseline, so each glyph was pushed down by its ascent and mostly fell outside the mask. Only slivers were drawn, and this also broke the bilingual image.
+   - The cover box used the average colour of the region, text included, so it came out grey. It was also only 96% opaque, so the original showed through. Now it uses the median of the ring just outside the box, fully opaque.
+   - The font shrank to 7 px whenever the translation was wider than the source line. Now it uses the free space to the right first (up to the next segment on the row or the image edge), stops at 0.62 of the source height, and only then wraps, growing the cover with it.
+   - It was pinned through the generic pin, which shrinks anything above 640 × 480, so it could not cover the source. `IPinController.PinOver` pins at the selection's exact pixel size.
+4. **Translation defaults to text only** (`translationDefaultMode` unset → `textOnly`), so only the result window appears. In-place and bilingual images stay in Settings → 翻译 with clearer names. The shell now also accepts `bilingualImage`, which the settings page writes, so the bilingual option works.
+
+Not verified on screen: the format buttons and edge resizing (window code builds, logic is covered by tests, nobody has dragged it yet), and the in-place pin's position on a scaled display (this PC is at 100%).
+
 ## Measured
 
 Sample screens drawn with known text (`tests/Ta.OCR.Tests/Paddle/SampleScreens.cs`):

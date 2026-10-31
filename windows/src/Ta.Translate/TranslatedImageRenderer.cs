@@ -122,8 +122,23 @@ public sealed class TranslatedImageRenderer
         return (int)Math.Ceiling(total);
     }
 
+    /// <summary>译文最小字号相对原文字号的比例：再小就看不清（实测上游的“缩到 7 号”像一排短横线）。</summary>
+    public const double MinimumFontRatio = 0.62;
+
+    /// <summary>译文绝对最小字号（像素）。</summary>
+    public const double MinimumFontPixels = 10;
+
     /// <summary>
     /// fullImage：同尺寸覆盖（Mac: :29-59）。
+    ///
+    /// snapkit 改写（上游实测问题：底色取区域平均色——把原文的黑字也平均进去，成了灰块——
+    /// 且只有 96% 不透明，原文透出来；译文按框宽硬缩，常缩到 7 号，看起来像马赛克）：
+    /// <list type="bullet">
+    ///   <item>底色取框外一圈的背景色（中位数），完全不透明，原文盖干净；</item>
+    ///   <item>译文单行，字号按原文行高；放不下时先用右侧空白（到同一行下一段或图片右边），
+    ///         再缩字号，但不小于原字号的 <see cref="MinimumFontRatio"/>；</item>
+    ///   <item>仍放不下才折行，并把底色一起向下延伸盖住。</item>
+    /// </list>
     /// </summary>
     private static RgbaBitmap RenderFullTranslation(
         RgbaBitmap image,
@@ -131,25 +146,20 @@ public sealed class TranslatedImageRenderer
     {
         var output = Clone(image);
         var imageRect = new RectD(0, 0, image.Width, image.Height);
+        var rects = lines.Select(line => PixelRect(line.BoundingBox, image.Width, image.Height)).ToList();
 
         using var engine = new GdiTextEngine();
 
-        foreach (var line in lines)
+        for (var index = 0; index < lines.Count; index++)
         {
-            // pixelRect —— 归一化 bbox → 像素矩形，.integral（floor/ceil）（Mac: :40, :148-155）。
-            var rect = PixelRect(line.BoundingBox, image.Width, image.Height);
+            var line = lines[index];
+            var rect = rects[index];
 
-            // 内缩为负值 = 向外扩张（Mac: :41）。注意扩张量用的是扩张**前**的高度
-            // （Swift 参数在赋值前求值，语义一致）。
             var expandX = Math.Max(2, rect.Height * 0.08);
             var expandY = Math.Max(2, rect.Height * 0.12);
-            var grown = RectD.FromLTRB(
-                rect.MinX - expandX,
-                rect.MinY - expandY,
-                rect.MaxX + expandX,
-                rect.MaxY + expandY);
-
-            var clipped = Intersect(grown, imageRect);
+            var clipped = Intersect(
+                RectD.FromLTRB(rect.MinX - expandX, rect.MinY - expandY, rect.MaxX + expandX, rect.MaxY + expandY),
+                imageRect);
 
             // < 4×4 跳过（Mac: :43）。
             if (clipped.Width < 4 || clipped.Height < 4)
@@ -157,26 +167,105 @@ public sealed class TranslatedImageRenderer
                 continue;
             }
 
-            var background = AverageColor(image, clipped);
+            var background = BackgroundColor(image, clipped);
+            var color = RgbaColor.ContrastingTextColor(background);
 
-            // 底色 alpha 0.96 的圆角矩形，半径 min(5, h*0.12)（Mac: :45-46）。
-            BitmapPainter.FillRoundedRect(
-                output,
-                clipped,
-                background with { A = (byte)Math.Round(0.96 * 255) },
-                Math.Min(5, clipped.Height * 0.12),
-                Math.Min(5, clipped.Height * 0.12));
+            // 右侧可用空间：到同一行（垂直重叠过半）右边最近的一段，或图片右边。
+            var rightLimit = image.Width - 2.0;
+            for (var other = 0; other < rects.Count; other++)
+            {
+                var r = rects[other];
+                var overlap = Math.Min(r.MaxY, rect.MaxY) - Math.Max(r.MinY, rect.MinY);
+                if (other != index && r.MinX >= rect.MaxX - 1 && overlap >= 0.5 * Math.Min(r.Height, rect.Height))
+                {
+                    rightLimit = Math.Min(rightLimit, r.MinX - 4);
+                }
+            }
 
-            // 文字内缩 +max(2, h*0.07) / +max(1, h*0.05)（Mac: :49-50）。
-            var textRect = Inset(
-                clipped,
-                Math.Max(2, clipped.Height * 0.07),
-                Math.Max(1, clipped.Height * 0.05));
+            var padX = Math.Max(2, clipped.Height * 0.07);
+            var left = clipped.MinX + padX;
+            var available = Math.Max(clipped.Width - (2 * padX), rightLimit - left);
+            var face = FontFaces.ResolveFace(line.TranslatedText);
 
-            DrawFittedText(engine, output, line.TranslatedText, textRect, RgbaColor.ContrastingTextColor(background));
+            var startSize = Math.Min(72, Math.Max(8, rect.Height * 0.78));
+            var minimumSize = Math.Max(MinimumFontPixels, startSize * MinimumFontRatio);
+            var fontSize = startSize;
+            while (fontSize > minimumSize
+                   && engine.MeasureWidth(face, FontFaces.WeightMedium, fontSize, line.TranslatedText) > available)
+            {
+                fontSize -= 1;
+            }
+
+            var font = engine.GetFont(face, FontFaces.WeightMedium, fontSize);
+            var textLines = engine.MeasureWidth(face, FontFaces.WeightMedium, fontSize, line.TranslatedText) <= available
+                ? new[] { line.TranslatedText }
+                : TextLayoutEngine.WrapLines(engine, line.TranslatedText, available, font).ToArray();
+            var textWidth = textLines.Max(t => font.MeasureWidth(engine, t));
+            var textHeight = textLines.Length * font.LineHeight;
+
+            // 底色盖住原文，以及译文实际占用的区域（可能比原文宽、或折行后更高）。
+            var top = clipped.MinY + Math.Max(0, (clipped.Height - textHeight) / 2);
+            var cover = Intersect(
+                RectD.FromLTRB(
+                    clipped.MinX,
+                    Math.Min(clipped.MinY, top - 1),
+                    Math.Max(clipped.MaxX, left + textWidth + padX),
+                    Math.Max(clipped.MaxY, top + textHeight + 1)),
+                imageRect);
+            BitmapPainter.FillRoundedRect(output, cover, background with { A = 255 }, Math.Min(4, cover.Height * 0.12), Math.Min(4, cover.Height * 0.12));
+
+            var y = top;
+            foreach (var text in textLines)
+            {
+                font.DrawLine(output, text, (int)Math.Round(left), (int)Math.Round(y + font.Ascent), color);
+                y += font.LineHeight;
+            }
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// 文字框周围的背景色：框四边外侧一圈像素的中位数（逐通道）。
+    /// 不用区域平均色 —— 平均会把文字本身算进去，浅底黑字就成了灰色。
+    /// </summary>
+    public static RgbaColor BackgroundColor(RgbaBitmap image, RectD region)
+    {
+        var left = Math.Clamp((int)Math.Floor(region.MinX), 0, image.Width - 1);
+        var top = Math.Clamp((int)Math.Floor(region.MinY), 0, image.Height - 1);
+        var right = Math.Clamp((int)Math.Ceiling(region.MaxX) - 1, 0, image.Width - 1);
+        var bottom = Math.Clamp((int)Math.Ceiling(region.MaxY) - 1, 0, image.Height - 1);
+
+        var reds = new List<byte>();
+        var greens = new List<byte>();
+        var blues = new List<byte>();
+        void Add(int x, int y)
+        {
+            var i = (y * image.Stride) + (x * RgbaBitmap.BytesPerPixel);
+            reds.Add(image.Pixels[i]);
+            greens.Add(image.Pixels[i + 1]);
+            blues.Add(image.Pixels[i + 2]);
+        }
+
+        for (var x = left; x <= right; x++)
+        {
+            Add(x, top);
+            Add(x, bottom);
+        }
+
+        for (var y = top; y <= bottom; y++)
+        {
+            Add(left, y);
+            Add(right, y);
+        }
+
+        byte Median(List<byte> values)
+        {
+            values.Sort();
+            return values[values.Count / 2];
+        }
+
+        return reds.Count == 0 ? RgbaColor.White : new RgbaColor(Median(reds), Median(greens), Median(blues));
     }
 
     /// <summary>

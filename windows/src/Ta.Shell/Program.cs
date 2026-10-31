@@ -305,7 +305,7 @@ internal static class Program
         settings.Changed += () => Interlocked.Exchange(ref hotKeysReloadPending, 1);
 
         // ── 编排层 ───────────────────────────────────────────────────────────
-        var resultTextWindow = new UI.ResultTextWindow(clipboard);
+        var resultTextWindow = new UI.ResultTextWindow(clipboard, settings);
         var router = new CaptureActionRouter(
             ocr, multimodal, translation, editor, pins, encoder, clipboard, exporter,
             resultBar, settings, confirmCloudEnhancement: ConfirmCloudEnhancement,

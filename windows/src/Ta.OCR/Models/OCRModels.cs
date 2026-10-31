@@ -186,6 +186,12 @@ public sealed record OCRResult
     /// </summary>
     public string? EngineLabel { get; init; }
 
+    /// <summary>snapkit O2：同一结果的 Markdown 写法（标题、列表、表格）；引擎给不出版面时为 null。</summary>
+    public string? MarkdownText { get; init; }
+
+    /// <summary>snapkit O2：同一结果的 Tab 分列写法（粘到表格软件）；引擎给不出版面时为 null。</summary>
+    public string? TabbedText { get; init; }
+
     /// <summary>
     /// 置信度是否为**合成值**。
     ///

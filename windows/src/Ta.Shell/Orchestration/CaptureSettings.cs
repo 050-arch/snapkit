@@ -24,6 +24,12 @@ public static class SettingKeys
     public const string TranslationDefaultMode = "translationDefaultMode";
     public const string TranslationUsesVisionFallback = "translationUsesVisionFallback";
 
+    /// <summary>snapkit O2：结果窗与复制用的格式（plain / markdown / tabbed），默认 plain。</summary>
+    public const string ResultTextFormat = "resultTextFormat";
+
+    /// <summary>snapkit O2：结果窗上次的位置和大小（物理像素 x,y,w,h）。</summary>
+    public const string ResultWindowBounds = "resultWindowBounds";
+
     /// <summary>snapkit V2c：录屏时录电脑声音，默认 true。</summary>
     public const string RecordSystemAudio = "recordSystemAudio";
 
@@ -66,10 +72,10 @@ public sealed record CaptureSettings
     public string MultimodalTaskTemplate { get; init; } = "general";
 
     /// <summary>
-    /// 翻译模式。snapkit 默认 <c>fullImage</c>（译文覆盖在原位，对标微信）；上游 Ta 默认 <c>textOnly</c>。
-    /// 用户在设置里显式选了 textOnly 时仍按 textOnly。
+    /// 翻译模式。默认 <c>textOnly</c>（与上游 Ta 一致）：只弹出逐行对译的结果窗，不钉图。
+    /// snapkit M4 曾默认 <c>fullImage</c>，实测钉出来的图看不清（O2 已修），改回由用户在设置里选。
     /// </summary>
-    public TranslationMode TranslationDefaultMode { get; init; } = TranslationMode.FullImage;
+    public TranslationMode TranslationDefaultMode { get; init; } = TranslationMode.TextOnly;
 
     /// <summary>本地识别不可用时是否回退视觉模型。默认 true。</summary>
     public bool TranslationUsesVisionFallback { get; init; } = true;
@@ -114,7 +120,7 @@ public sealed record CaptureSettings
             MultimodalTaskTemplate = store.ReadString(SettingKeys.MultimodalTaskTemplate, "general"),
 
             TranslationDefaultMode = ParseTranslationMode(
-                store.ReadString(SettingKeys.TranslationDefaultMode, "fullImage")),
+                store.ReadString(SettingKeys.TranslationDefaultMode, "textOnly")),
 
             TranslationUsesVisionFallback = store.ReadBool(SettingKeys.TranslationUsesVisionFallback, true),
         };
@@ -124,7 +130,8 @@ public sealed record CaptureSettings
     {
         "textOnly" => TranslationMode.TextOnly,
         "fullImage" => TranslationMode.FullImage,
-        "bilingual" => TranslationMode.Bilingual,
+        // 设置页写的是 bilingualImage（与 Mac rawValue 一致）；bilingual 是早期写法，两个都认。
+        "bilingual" or "bilingualImage" => TranslationMode.Bilingual,
         _ => TranslationMode.TextOnly,
     };
 }

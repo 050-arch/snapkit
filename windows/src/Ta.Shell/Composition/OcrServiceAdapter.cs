@@ -164,7 +164,11 @@ public sealed class ConfiguredOcrServiceAdapter : IOcrService
             result.Text,
             MapContentType(result.ContentType),
             result.Confidence,
-            result.EngineLabel ?? result.Engine.DisplayName());
+            result.EngineLabel ?? result.Engine.DisplayName())
+        {
+            MarkdownText = result.MarkdownText,
+            TabbedText = result.TabbedText,
+        };
     }
 
     /// <inheritdoc />

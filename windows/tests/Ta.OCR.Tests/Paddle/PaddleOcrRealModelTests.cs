@@ -101,6 +101,18 @@ public sealed class PaddleOcrRealModelTests : IDisposable
         Assert.Null(builtIn.LastFallbackReason);
     }
 
+    [Fact]
+    public async Task 真实识别结果也给出Markdown和Tab分列()
+    {
+        var dark = await _engine.RecognizeAsync(SampleScreens.DarkUi().Image, new OCRRecognizeOptions(), CancellationToken.None);
+        var document = await _engine.RecognizeAsync(SampleScreens.Document().Image, new OCRRecognizeOptions(), CancellationToken.None);
+
+        Assert.StartsWith("| 名称 | 状态 | 版本 |\n| --- | --- | --- |\n| snapkit.exe | RUNNING | v0.1.0 |", dark.MarkdownText);
+        Assert.StartsWith("名称\t状态\t版本\nsnapkit.exe\tRUNNING\tv0.1.0", dark.TabbedText);
+        Assert.Contains("1. 解压到 D:\\snapkit", document.MarkdownText);
+        Assert.Contains("2. 双击 snapkit.exe，按 Alt+A 截图", document.MarkdownText);
+    }
+
     private static string Strip(string line) =>
         line.Replace(" ", string.Empty).Replace("•", "·");
 }

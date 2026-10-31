@@ -59,6 +59,12 @@ public sealed record OcrResult
     public double Confidence { get; }
     public string EngineDisplayName { get; }
 
+    /// <summary>snapkit O2：Markdown 写法；引擎给不出时为 null。</summary>
+    public string? MarkdownText { get; init; }
+
+    /// <summary>snapkit O2：Tab 分列写法；引擎给不出时为 null。</summary>
+    public string? TabbedText { get; init; }
+
     /// <summary>
     /// 低置信度判据：<c>confidence &lt; 0.72</c>。
     /// 逐字对齐 Mac 版 <c>OCRResult.isLowConfidence</c>（:224-226）。
@@ -276,6 +282,12 @@ public interface IPinController
 {
     /// <summary>把图片钉在屏幕上，位置靠近原选区。</summary>
     void Pin(RgbaBitmap image, CaptureSelection near);
+
+    /// <summary>
+    /// snapkit O2：按原选区的位置和像素尺寸 1:1 钉图（原位翻译用，正好盖住原文）。
+    /// <see cref="Pin"/> 不带尺寸时会把大图缩到 640×480 以内，盖不住原文，字也被缩小。
+    /// </summary>
+    void PinOver(RgbaBitmap image, CaptureSelection selection);
 
     /// <summary>从剪贴板生成钉图；剪贴板没有可钉内容时返回 false。</summary>
     bool PinFromClipboard();

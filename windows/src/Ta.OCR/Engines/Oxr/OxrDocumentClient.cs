@@ -154,7 +154,27 @@ public sealed class OxrDocumentClient
             engine: OCREnginePreference.Oxr)
         {
             EngineLabel = "OXR 文档模式",
+            // 表格块在 Markdown 里写成 Markdown 表格，其余同排版。
+            MarkdownText = layout.RenderMarkdown(kept
+                .Select(x => (string?)(x.Block.Type == "Table" ? TabbedToMarkdownTable(x.Text) : null))
+                .ToList()),
+            TabbedText = text,
         };
+    }
+
+    /// <summary>Tab 分列的表格文字 → Markdown 表格（首行作表头）。</summary>
+    public static string TabbedToMarkdownTable(string tabbed)
+    {
+        var rows = tabbed.Split('\n').Select(row => row.Split('\t').Select(cell => cell.Replace("|", "\\|")).ToArray()).ToList();
+        if (rows.Count == 0)
+        {
+            return tabbed;
+        }
+
+        var columns = rows.Max(row => row.Length);
+        var lines = rows.Select(row => "| " + string.Join(" | ", row.Concat(Enumerable.Repeat(string.Empty, columns - row.Length))) + " |").ToList();
+        lines.Insert(1, "|" + string.Concat(Enumerable.Repeat(" --- |", columns)));
+        return string.Join("\n", lines);
     }
 
     /// <summary>HTML 表格 → 每行一行，单元格之间一个 Tab（粘到表格软件里正好分列）。</summary>

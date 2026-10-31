@@ -343,8 +343,8 @@ public sealed class CaptureActionRouter
             }
         }
 
-        string translated;
-        string? sourceText;
+        ResultTexts translated;
+        ResultTexts? sourceText;
         try
         {
             (sourceText, translated) = await TranslateTextPipelineAsync(request, cancellationToken);
@@ -362,24 +362,33 @@ public sealed class CaptureActionRouter
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!await CommitTextAsync(translated, request, cancellationToken))
+        var format = CurrentResultFormat();
+        var copiedText = translated.For(format);
+        if (!await CommitTextAsync(copiedText, request, cancellationToken))
         {
             return ClipboardChanged();
         }
 
         // 对应 Mac 版 finishTextTranslation(:809-817)。
         // 结果窗：译文在上（已复制的就是它），原文在下对照（视觉回退路径无原文，只展示译文）。
-        var body = sourceText is null
-            ? translated
-            : translated + "\n\n" + new string('─', 28) + "  原文\n\n" + sourceText;
+        var body = sourceText is null ? translated : ResultTexts.Stack(translated, sourceText, SourceDivider);
         _resultText?.Show(
             "翻译结果 → " + _translation.TargetLanguage,
-            $"{translated.Length} 字 · 已复制到剪贴板",
-            body);
+            $"{copiedText.Length} 字 · 已复制到剪贴板",
+            body,
+            format,
+            copyPart: translated);
         Show(ResultBarKind.Success, "翻译结果已复制",
-            $"{translated.Length} 个字符 · {_translation.TargetLanguage}", autoHide: true);
+            $"{copiedText.Length} 个字符 · {_translation.TargetLanguage}", autoHide: true);
         return CaptureOutcome.Completed("翻译结果已复制");
     }
+
+    /// <summary>结果窗里译文和原文之间的分隔行。</summary>
+    private static readonly string SourceDivider = new string('─', 28) + "  原文";
+
+    /// <summary>结果窗与复制用的格式（设置 <c>resultTextFormat</c>，结果窗里切换时写入）。</summary>
+    private ResultTextFormat CurrentResultFormat() =>
+        _settings is null ? ResultTextFormat.Plain : ResultTexts.ParseFormat(_settings.Read(SettingKeys.ResultTextFormat));
 
     /// <summary>
     /// 原位翻译（snapkit M4）：本地 OCR 逐行取字和位置 → 一次请求逐段翻译 →
@@ -427,17 +436,21 @@ public sealed class CaptureActionRouter
                 : Ta.Translate.ScreenshotTranslationMode.FullImage,
             _translation.TargetLanguage);
 
-        _pins.Pin(rendered, request.Selection);
+        // snapkit O2：按原选区 1:1 钉上去，正好盖住原文（不走钉图的 640×480 缩小）。
+        _pins.PinOver(rendered, request.Selection);
 
         // snapkit O1：原文与译文用同一份按位置的排版，行、空行、分栏与截图一一对应；没译到的段保留原文。
-        var sourceText = layout.Text;
-        var translatedText = layout.Render(translations);
-        var copied = await CommitTextAsync(translatedText, request, cancellationToken);
+        var sourceTexts = ResultTexts.FromLayout(layout);
+        var translatedTexts = ResultTexts.FromLayout(layout, translations);
+        var format = CurrentResultFormat();
+        var copied = await CommitTextAsync(translatedTexts.For(format), request, cancellationToken);
 
         _resultText?.Show(
             "翻译结果 → " + _translation.TargetLanguage,
             $"{layout.Rows.Count} 行 · 译文已覆盖在原位" + (copied ? " · 已复制到剪贴板" : ""),
-            translatedText + "\n\n" + new string('─', 28) + "  原文\n\n" + sourceText);
+            ResultTexts.Stack(translatedTexts, sourceTexts, SourceDivider),
+            format,
+            copyPart: translatedTexts);
         Show(ResultBarKind.Success, "译文已覆盖在原位",
             $"{layout.Rows.Count} 行 · {_translation.TargetLanguage}" + (copied ? " · 已复制" : ""), autoHide: true);
         return CaptureOutcome.Completed("译文已覆盖在原位");
@@ -458,7 +471,7 @@ public sealed class CaptureActionRouter
     /// 逐行对译（snapkit O1）：本地识别出带位置的行 → 每行单独翻译 → 按原图排版输出。
     /// 原文几行译文就几行，不会被模型合并成一段。没有可用的行、或本地识别置信度太低时返回 null。
     /// </summary>
-    private async Task<(string Source, string Translated)?> TranslateByLinesAsync(
+    private async Task<(ResultTexts Source, ResultTexts Translated)?> TranslateByLinesAsync(
         ActionRequest request,
         double minimumConfidence,
         CancellationToken cancellationToken)
@@ -495,14 +508,14 @@ public sealed class CaptureActionRouter
         }
 
         var layout = LayoutOf(lines, request.Image);
-        return (layout.Text, layout.Render(translations));
+        return (ResultTexts.FromLayout(layout), ResultTexts.FromLayout(layout, translations));
     }
 
     /// <summary>
     /// 文字翻译链路：本地 OCR 取字 → 文字模型翻译；本地不可用或置信度低时回退视觉模型。
     /// 对应 Mac 版 <c>performTranslation</c> 的 textOnly 分支（:684-752）。
     /// </summary>
-    private async Task<(string? Source, string Translated)> TranslateTextPipelineAsync(
+    private async Task<(ResultTexts? Source, ResultTexts Translated)> TranslateTextPipelineAsync(
         ActionRequest request,
         CancellationToken cancellationToken)
     {
@@ -536,7 +549,7 @@ public sealed class CaptureActionRouter
             Show(ResultBarKind.Processing, "本地识别不可用，正在切换视觉模型…",
                 "仅上传本次主动框选的图片", autoHide: false);
             _resultText?.ShowProcessing("截图翻译", "本地识别不可用，正在切换视觉模型…");
-            return (null, await _translation.TranslateImageAsync(request.Image, cancellationToken));
+            return (null, new ResultTexts(await _translation.TranslateImageAsync(request.Image, cancellationToken)));
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -549,7 +562,7 @@ public sealed class CaptureActionRouter
             Show(ResultBarKind.Processing, "正在使用视觉模型识别并翻译…",
                 "仅上传本次主动框选的图片", autoHide: false);
             _resultText?.ShowProcessing("截图翻译", "正在使用视觉模型识别并翻译…");
-            return (null, await _translation.TranslateImageAsync(request.Image, cancellationToken));
+            return (null, new ResultTexts(await _translation.TranslateImageAsync(request.Image, cancellationToken)));
         }
 
         if (ocrResult.Text.Length == 0)
@@ -561,7 +574,7 @@ public sealed class CaptureActionRouter
             $"使用 {_translation.SelectedTextModelName}", autoHide: false);
         _resultText?.ShowProcessing("截图翻译", $"正在翻译…（{_translation.SelectedTextModelName}）");
         var translated = await _translation.TranslateTextAsync(ocrResult.Text, cancellationToken);
-        return (ocrResult.Text, translated);
+        return (new ResultTexts(ocrResult.Text), new ResultTexts(translated));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -828,10 +841,15 @@ public sealed class CaptureActionRouter
             return CaptureOutcome.Completed("未发现文字，已复制图片");
         }
 
-        if (!await CommitTextAsync(result.Text, request, cancellationToken))
+        // snapkit O2：按结果窗里选的格式复制（纯文本 / Markdown / Tab 分列）。
+        var texts = new ResultTexts(result.Text, result.MarkdownText, result.TabbedText);
+        var format = CurrentResultFormat();
+        var copiedText = texts.For(format);
+
+        if (!await CommitTextAsync(copiedText, request, cancellationToken))
         {
             // 提交被拦（剪贴板已被外部改动）—— 结果窗也要收口，不能停在等待态。
-            _resultText?.Show("取字结果", "剪贴板已被外部改动，未写入", result.Text);
+            _resultText?.Show("取字结果", "剪贴板已被外部改动，未写入", texts, format);
             return ClipboardChanged();
         }
 
@@ -846,10 +864,11 @@ public sealed class CaptureActionRouter
 
         _resultText?.Show(
             "取字结果",
-            $"{result.Text.Length} 字 · {result.EngineDisplayName} · 已复制到剪贴板",
-            result.Text);
+            $"{copiedText.Length} 字 · {result.EngineDisplayName} · 已复制到剪贴板",
+            texts,
+            format);
         Show(kind, title,
-            $"{result.Text.Length} 个字符 · {result.EngineDisplayName}", autoHide: true);
+            $"{copiedText.Length} 个字符 · {result.EngineDisplayName}", autoHide: true);
         return CaptureOutcome.Completed(title);
     }
 

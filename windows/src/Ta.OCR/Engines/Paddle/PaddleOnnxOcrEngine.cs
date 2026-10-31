@@ -140,6 +140,8 @@ public sealed class PaddleOnnxOcrEngine : IOCRTextEngine, IDisposable
             engine: OCREnginePreference.AppleVision)
         {
             EngineLabel = DisplayName,
+            MarkdownText = layout.RenderMarkdown(Array.Empty<string?>()),
+            TabbedText = layout.RenderTabbed(Array.Empty<string?>()),
         };
     }
 

@@ -120,6 +120,10 @@ public sealed class PinControllerAdapter : IPinController, IDisposable
         _controller.Pin(image, near);
 
     /// <inheritdoc />
+    public void PinOver(RgbaBitmap image, CaptureSelection selection) =>
+        _controller.Pin(image, selection, new Ta.Pinning.PinSizeD(image.Width, image.Height));
+
+    /// <inheritdoc />
     public bool PinFromClipboard() => _controller.PinFromClipboard();
 
     /// <inheritdoc />

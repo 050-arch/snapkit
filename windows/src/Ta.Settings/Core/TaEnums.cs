@@ -316,13 +316,13 @@ public static class TranslationModes
         _ => TranslationMode.TextOnly,
     };
 
-    /// <summary>显示名（TranslationModels.swift:7-9）。</summary>
+    /// <summary>显示名（TranslationModels.swift:7-9；snapkit O2 写明每种方式会出现什么）。</summary>
     public static string DisplayName(TranslationMode mode) => mode switch
     {
-        TranslationMode.TextOnly => "翻译文字并复制",
-        TranslationMode.FullImage => "全文翻译图片",
-        TranslationMode.BilingualImage => "双语翻译图片",
-        _ => "翻译文字并复制",
+        TranslationMode.TextOnly => "翻译文字并复制（推荐）",
+        TranslationMode.FullImage => "原位翻译：译文盖在原图上",
+        TranslationMode.BilingualImage => "双语图片：原图下方附译文",
+        _ => "翻译文字并复制（推荐）",
     };
 }
 

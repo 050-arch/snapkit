@@ -121,6 +121,56 @@ public sealed class ScreenTextLayoutTests
     [Fact]
     public void 空输入得到空文本() => Assert.Equal(string.Empty, ScreenTextLayout.Build(Array.Empty<LayoutSegment>()).Text);
 
+    [Fact]
+    public void Markdown_大字标题_项目符号和编号变列表_其余原样()
+    {
+        var layout = ScreenTextLayout.Build(new[]
+        {
+            Seg("The First Humans", 10, 10, height: 40),
+            Seg("Historians rely primarily on documents", 10, 60),
+            Seg("• 仓库是私有的", 10, 110),
+            Seg("1.解压到 D:\\snapkit", 10, 140),
+            Seg("# 不是标题的井号", 10, 170),
+        });
+
+        var markdown = layout.RenderMarkdown(Array.Empty<string?>()).Split('\n');
+
+        Assert.Equal("# The First Humans", markdown[0]);
+        Assert.Contains("Historians rely primarily on documents", markdown);
+        Assert.Contains("- 仓库是私有的", markdown);
+        Assert.Contains("1. 解压到 D:\\snapkit", markdown);
+        Assert.Contains("\\# 不是标题的井号", markdown);
+    }
+
+    [Fact]
+    public void Markdown_对齐的多列连续行成为表格()
+    {
+        var layout = ScreenTextLayout.Build(new[]
+        {
+            Seg("名称", 10, 10), Seg("状态", 200, 10),
+            Seg("snapkit.exe", 10, 40), Seg("RUN|NING", 200, 40),
+            Seg("说明文字", 10, 90),
+        });
+
+        var markdown = layout.RenderMarkdown(Array.Empty<string?>());
+
+        Assert.StartsWith("| 名称 | 状态 |\n| --- | --- |\n| snapkit.exe | RUN\\|NING |\n\n说明文字", markdown);
+    }
+
+    [Fact]
+    public void Tab分列_同一行各段用Tab隔开_空行保留()
+    {
+        var layout = ScreenTextLayout.Build(new[]
+        {
+            Seg("名称", 10, 10), Seg("状态", 200, 10),
+            Seg("snapkit.exe", 10, 40), Seg("运行中", 200, 40),
+            Seg("说明", 30, 90),
+        });
+
+        Assert.Equal("名称\t状态\nsnapkit.exe\t运行中\n\n说明", layout.RenderTabbed(Array.Empty<string?>()));
+        Assert.Equal("Name\t状态\nsnapkit.exe\t运行中\n\n说明", layout.RenderTabbed(new string?[] { "Name" }));
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(5, 0)]

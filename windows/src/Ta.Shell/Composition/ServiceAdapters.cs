@@ -209,6 +209,9 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
 public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
 {
     private readonly Ta.Recording.RecordingSession _session = new();
+    private readonly ISettingsStore _settings;
+
+    public ScreenRecordingSessionAdapter(ISettingsStore settings) => _settings = settings;
 
     /// <inheritdoc />
     public bool IsRecording => _session.IsActive;
@@ -221,20 +224,27 @@ public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
         CaptureSelection selection,
         CancellationToken cancellationToken = default)
     {
-        var options = new Ta.Recording.RecordingOptions { OutputPath = UniquePath(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)) };
-        Program.Log($"[record] 开始录屏 {selection.GlobalRect} → {options.OutputPath}");
+        var options = new Ta.Recording.RecordingOptions
+        {
+            OutputPath = UniquePath(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)),
+            CaptureSystemAudio = _settings.ReadBool(Orchestration.SettingKeys.RecordSystemAudio, true),
+            CaptureMicrophone = _settings.ReadBool(Orchestration.SettingKeys.RecordMicrophone, false),
+        };
+        Program.Log($"[record] 开始录屏 {selection.GlobalRect} → {options.OutputPath} "
+                    + $"电脑声音={options.CaptureSystemAudio} 麦克风={options.CaptureMicrophone}");
 
         var outcome = await _session.RunAsync(selection, options, cancellationToken).ConfigureAwait(false);
         Program.Log($"[record] 结束：取消={outcome.WasCancelled} 失败={outcome.FailureMessage ?? "-"} "
                     + $"帧={outcome.Result?.Frames} 丢帧={outcome.Result?.DroppedFrames} "
-                    + $"声音={outcome.Result?.HasAudio} {outcome.Result?.AudioNote}");
+                    + $"电脑声音={outcome.Result?.HasSystemAudio} 麦克风={outcome.Result?.HasMicrophone} {outcome.Result?.AudioNote}");
 
         return outcome switch
         {
             { WasCancelled: true } => ScreenRecordingOutcome.Cancelled(),
             { FailureMessage: { } message } => ScreenRecordingOutcome.Failed(message),
             { Result: { } result } => ScreenRecordingOutcome.Completed(
-                result.Path, result.Duration, result.Width, result.Height, result.HasAudio, result.AudioNote),
+                result.Path, result.Duration, result.Width, result.Height,
+                result.HasSystemAudio, result.HasMicrophone, result.AudioNote),
             _ => ScreenRecordingOutcome.Failed("录屏没有生成视频"),
         };
     }

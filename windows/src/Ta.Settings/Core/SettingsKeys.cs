@@ -24,6 +24,14 @@ public static class SettingsKeys
     /// <summary>是否保存截图历史，默认 false。</summary>
     public const string SaveHistory = "saveHistory";
 
+    // ---- 录屏（snapkit V2c）----
+
+    /// <summary>录屏时录电脑声音，默认 **true**。</summary>
+    public const string RecordSystemAudio = "recordSystemAudio";
+
+    /// <summary>录屏时录麦克风，默认 **false**。</summary>
+    public const string RecordMicrophone = "recordMicrophone";
+
     // ---- 识别 ----
 
     /// <summary>识别路由，默认 <c>localOCR</c>。</summary>
@@ -133,6 +141,12 @@ public static class SettingsDefaults
 
     /// <summary>结果条时长步进。</summary>
     public const double ResultBarDurationStep = 0.5;
+
+    /// <summary>录屏录电脑声音默认 **true**。</summary>
+    public const bool RecordSystemAudio = true;
+
+    /// <summary>录屏录麦克风默认 **false**。</summary>
+    public const bool RecordMicrophone = false;
 
     /// <summary>自动合并疑似断行默认 **false**。</summary>
     public const bool MergeWrappedLines = false;

@@ -16,6 +16,8 @@ public sealed class GeneralPage : TaTabPage
     private TextBlock _durationValue = null!;
     private TaToggleRow _saveHistory = null!;
     private TextBlock _historyHint = null!;
+    private TaToggleRow _recordSystemAudio = null!;
+    private TaToggleRow _recordMicrophone = null!;
 
     /// <summary>构造。</summary>
     public GeneralPage(TaServices services)
@@ -74,6 +76,20 @@ public sealed class GeneralPage : TaTabPage
             Brand.TaBrushes.MutedInk,
             wrap: true);
 
+        _recordSystemAudio = new TaToggleRow(
+            "录屏时录电脑声音",
+            detail: "电脑正在播放的声音，比如网课、视频里的讲话",
+            isOn: Services.Settings.GetBool(SettingsKeys.RecordSystemAudio, SettingsDefaults.RecordSystemAudio));
+        _recordSystemAudio.Toggled += (_, _) =>
+            Services.Settings.SetBool(SettingsKeys.RecordSystemAudio, _recordSystemAudio.IsOn);
+
+        _recordMicrophone = new TaToggleRow(
+            "录屏时录麦克风",
+            detail: "用默认录音设备录你的讲解，和电脑声音混在一起；用外放时建议戴耳机，免得回声",
+            isOn: Services.Settings.GetBool(SettingsKeys.RecordMicrophone, SettingsDefaults.RecordMicrophone));
+        _recordMicrophone.Toggled += (_, _) =>
+            Services.Settings.SetBool(SettingsKeys.RecordMicrophone, _recordMicrophone.IsOn);
+
         return Page(
             new TaCard(
                 TaLayout.V(
@@ -101,6 +117,14 @@ public sealed class GeneralPage : TaTabPage
                     8,
                     _saveHistory,
                     _historyHint),
+                new System.Windows.Thickness(14),
+                12,
+                Brand.TaBrushes.ElevatedPaper84),
+            new TaCard(
+                TaLayout.V(
+                    8,
+                    _recordSystemAudio,
+                    _recordMicrophone),
                 new System.Windows.Thickness(14),
                 12,
                 Brand.TaBrushes.ElevatedPaper84));

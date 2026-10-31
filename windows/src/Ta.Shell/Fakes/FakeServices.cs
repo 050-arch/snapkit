@@ -637,7 +637,7 @@ public sealed class FakeScreenRecordingSession : IScreenRecordingSession
     private TaskCompletionSource? _finish;
 
     public ScreenRecordingOutcome NextOutcome { get; set; } =
-        ScreenRecordingOutcome.Completed(@"C:\Videos\snapkit\demo.mp4", TimeSpan.FromSeconds(75), 1280, 720, hasAudio: true);
+        ScreenRecordingOutcome.Completed(@"C:\Videos\snapkit\demo.mp4", TimeSpan.FromSeconds(75), 1280, 720, hasSystemAudio: true);
 
     public bool HoldUntilFinished { get; set; }
 

@@ -617,11 +617,25 @@ public sealed class CaptureCoordinator
             copied = false;
         }
 
-        var sound = outcome.HasAudio ? "含电脑声音" : $"无声音（{outcome.AudioNote ?? "未录到"}）";
-        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {sound} · {Path.GetFileName(path)}"
+        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {DescribeSound(outcome)} · {Path.GetFileName(path)}"
                      + (copied ? " · 已复制，可直接粘贴" : "");
         Show(ResultBarKind.Success, "录屏已保存", detail, autoHide: true);
         return CaptureOutcome.Completed("录屏已保存");
+    }
+
+    /// <summary>“含电脑声音和麦克风”“含电脑声音（麦克风：没有找到麦克风）”“无声音（未开启声音）”…</summary>
+    public static string DescribeSound(ScreenRecordingOutcome outcome)
+    {
+        var sound = (outcome.HasSystemAudio, outcome.HasMicrophone) switch
+        {
+            (true, true) => "含电脑声音和麦克风",
+            (true, false) => "含电脑声音",
+            (false, true) => "含麦克风",
+            _ => "无声音",
+        };
+
+        var note = outcome.AudioNote ?? (sound == "无声音" ? "未录到" : null);
+        return note is null ? sound : $"{sound}（{note}）";
     }
 
     public static string FormatDuration(TimeSpan duration) =>

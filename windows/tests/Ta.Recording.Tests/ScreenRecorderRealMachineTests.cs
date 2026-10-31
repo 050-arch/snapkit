@@ -13,6 +13,10 @@ public sealed class ScreenRecorderRealMachineTests : IDisposable
     private readonly string _path = Path.Combine(
         Path.GetTempPath(), "snapkit-rec-tests-" + Guid.NewGuid().ToString("N"), "real.mp4");
 
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
+
+    public ScreenRecorderRealMachineTests(Xunit.Abstractions.ITestOutputHelper output) => _output = output;
+
     public void Dispose()
     {
         try
@@ -72,6 +76,7 @@ public sealed class ScreenRecorderRealMachineTests : IDisposable
         }
 
         Assert.Null(result.AudioNote);
+        Assert.False(result.HasMicrophone); // 麦克风默认不录
         var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
         Assert.Single(clip.EmbeddedAudioTracks);
 
@@ -97,6 +102,40 @@ public sealed class ScreenRecorderRealMachineTests : IDisposable
         Assert.Equal("未开启声音", result.AudioNote);
         var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
         Assert.Empty(clip.EmbeddedAudioTracks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 开启麦克风_混成一条音轨(bool alsoSystemAudio)
+    {
+        var selection = new CaptureSelection
+        {
+            GlobalRect = new RectD(0, 0, 320, 200),
+            ScreenFrame = PrimaryLogicalFrame(),
+        };
+
+        var recorder = await ScreenRecorder.StartAsync(selection, new RecordingOptions
+        {
+            OutputPath = _path,
+            CaptureSystemAudio = alsoSystemAudio,
+            CaptureMicrophone = true,
+        });
+        await Task.Delay(1200);
+        var result = await recorder.StopAsync();
+        _output.WriteLine($"电脑声音={result.HasSystemAudio} 麦克风={result.HasMicrophone} 说明={result.AudioNote ?? "-"}");
+
+        // 没有麦克风或隐私设置不允许的机器：照常录完，并说明是麦克风的问题。
+        if (!result.HasMicrophone)
+        {
+            Assert.Contains("麦克风：", result.AudioNote);
+            return;
+        }
+
+        Assert.Null(result.AudioNote);
+        var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(_path));
+        Assert.Single(clip.EmbeddedAudioTracks); // 两路混成一路，不是两条音轨
+        Assert.InRange(clip.OriginalDuration.TotalSeconds, 1.0, 1.6);
     }
 
     [Fact]

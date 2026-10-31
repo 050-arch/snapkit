@@ -72,7 +72,7 @@ public sealed class RecordingCoordinatorTests
     public async Task 没录到声音时如实说明原因()
     {
         _recording.NextOutcome = ScreenRecordingOutcome.Completed(
-            @"C:\Videos\snapkit\mute.mp4", TimeSpan.FromSeconds(5), 640, 360, hasAudio: false, audioNote: "没有可用的播放设备");
+            @"C:\Videos\snapkit\mute.mp4", TimeSpan.FromSeconds(5), 640, 360, audioNote: "没有可用的播放设备");
         _overlay.EnqueueSelection(new RectD(0, 0, 300, 300), CaptureQuickAction.Record);
 
         await _coordinator.StartAsync(CaptureMode.Interactive);
@@ -135,6 +135,29 @@ public sealed class RecordingCoordinatorTests
         Assert.Equal(ResultBarKind.Failure, state.Kind);
         Assert.Equal("系统视频编码器不可用", state.Detail);
         Assert.False(options.AutoHide);
+    }
+
+    [Theory]
+    [InlineData(true, true, null, "含电脑声音和麦克风")]
+    [InlineData(true, false, null, "含电脑声音")]
+    [InlineData(false, true, null, "含麦克风")]
+    [InlineData(true, false, "麦克风：没有找到麦克风", "含电脑声音（麦克风：没有找到麦克风）")]
+    [InlineData(false, false, "未开启声音", "无声音（未开启声音）")]
+    [InlineData(false, false, null, "无声音（未录到）")]
+    public void 声音说明(bool system, bool microphone, string? note, string expected) =>
+        Assert.Equal(expected, CaptureCoordinator.DescribeSound(ScreenRecordingOutcome.Completed(
+            "a.mp4", TimeSpan.FromSeconds(1), 100, 100, system, microphone, note)));
+
+    [Fact]
+    public async Task 录了麦克风_结果条写明()
+    {
+        _recording.NextOutcome = ScreenRecordingOutcome.Completed(
+            @"C:\Videos\snapkit\talk.mp4", TimeSpan.FromSeconds(9), 640, 360, hasSystemAudio: true, hasMicrophone: true);
+        _overlay.EnqueueSelection(new RectD(0, 0, 300, 300), CaptureQuickAction.Record);
+
+        await _coordinator.StartAsync(CaptureMode.Interactive);
+
+        Assert.Contains("00:09 · 含电脑声音和麦克风 · talk.mp4", _resultBar.Shown[^1].State.Detail);
     }
 
     [Theory]

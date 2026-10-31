@@ -6,13 +6,15 @@ namespace Ta.Recording;
 internal delegate void PcmSink(ReadOnlySpan<byte> pcm);
 
 /// <summary>
-/// 系统声音采集（snapkit V2b）：WASAPI 回环（loopback）抓默认播放设备正在放的声音，
-/// 输出 16 位立体声 PCM（AAC 编码器只收 16 位 PCM）。
+/// 录屏声音采集，WASAPI 共享模式，输出 16 位立体声 PCM（AAC 编码器只收 16 位 PCM）。
 ///
-/// 不需要麦克风权限，也不需要“立体声混音”设备。没有声音在播放时 WASAPI 不出数据包，
-/// 由调用方按时间补静音（见 <see cref="AudioTrackBuilder"/>）。
+/// - 电脑声音（V2b，<see cref="TryCreateSystem"/>）：回环（loopback）抓默认播放设备正在放的声音，
+///   不需要麦克风权限，也不需要“立体声混音”设备。没有声音在播放时 WASAPI 不出数据包，
+///   由调用方按时间补静音（见 <see cref="AudioTrackBuilder"/>）。
+/// - 麦克风（V2c，<see cref="TryCreateMicrophone"/>）：默认录音设备，让系统音频引擎直接转成
+///   与电脑声音相同的采样率，两路可以逐样本混音（见 <see cref="AudioMixer"/>）。
 /// </summary>
-internal sealed class SystemAudioCapture : IDisposable
+internal sealed class AudioCapture : IDisposable
 {
     private const long BufferDuration100ns = 2_000_000; // 200 ms
 
@@ -25,7 +27,7 @@ internal sealed class SystemAudioCapture : IDisposable
     private byte[] _scratch = Array.Empty<byte>();
     private bool _disposed;
 
-    private SystemAudioCapture(IAudioClient client, IAudioCaptureClient capture, int sampleRate, int channels, int bits, bool isFloat, int decimation)
+    private AudioCapture(IAudioClient client, IAudioCaptureClient capture, int sampleRate, int channels, int bits, bool isFloat, int decimation)
     {
         _client = client;
         _capture = capture;
@@ -46,22 +48,18 @@ internal sealed class SystemAudioCapture : IDisposable
     public const int BytesPerFrame = 4;
 
     /// <summary>打开默认播放设备的回环采集；没有播放设备或格式不支持时返回 null 并给出原因。</summary>
-    public static SystemAudioCapture? TryCreate(out string? error)
+    public static AudioCapture? TryCreateSystem(out string? error)
     {
         error = null;
         IntPtr format = IntPtr.Zero;
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            if (enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Console, out var device) != 0 || device is null)
+            var client = ActivateDefault(EDataFlow.Render);
+            if (client is null)
             {
                 error = "没有可用的播放设备";
                 return null;
             }
-
-            var iid = typeof(IAudioClient).GUID;
-            Marshal.ThrowExceptionForHR(device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out var clientObject));
-            var client = (IAudioClient)clientObject;
 
             Marshal.ThrowExceptionForHR(client.GetMixFormat(out format));
             var tag = (ushort)Marshal.ReadInt16(format, 0);
@@ -108,10 +106,7 @@ internal sealed class SystemAudioCapture : IDisposable
             Marshal.ThrowExceptionForHR(client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, BufferDuration100ns, 0, format, IntPtr.Zero));
 
-            var captureIid = typeof(IAudioCaptureClient).GUID;
-            Marshal.ThrowExceptionForHR(client.GetService(ref captureIid, out var captureObject));
-
-            return new SystemAudioCapture(client, (IAudioCaptureClient)captureObject, rate, channels, bits, isFloat, decimation);
+            return new AudioCapture(client, CaptureService(client), rate, channels, bits, isFloat, decimation);
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException)
         {
@@ -125,6 +120,81 @@ internal sealed class SystemAudioCapture : IDisposable
                 Marshal.FreeCoTaskMem(format);
             }
         }
+    }
+
+    /// <summary>
+    /// 打开默认录音设备（麦克风），输出 <paramref name="sampleRate"/> Hz 16 位立体声。
+    /// 格式转换交给系统音频引擎（AUTOCONVERTPCM），所以 16 kHz 耳机麦克风、单声道麦克风都能用。
+    /// 没有麦克风、被禁用或 Windows 隐私设置不允许时返回 null 并给出原因。
+    /// </summary>
+    public static AudioCapture? TryCreateMicrophone(int sampleRate, out string? error)
+    {
+        error = null;
+        var format = Marshal.AllocCoTaskMem(18);
+        try
+        {
+            var client = ActivateDefault(EDataFlow.Capture);
+            if (client is null)
+            {
+                error = "没有找到麦克风";
+                return null;
+            }
+
+            // WAVEFORMATEX：PCM，立体声，16 位。
+            Marshal.WriteInt16(format, 0, (short)WAVE_FORMAT_PCM);
+            Marshal.WriteInt16(format, 2, (short)Channels);
+            Marshal.WriteInt32(format, 4, sampleRate);
+            Marshal.WriteInt32(format, 8, sampleRate * BytesPerFrame);
+            Marshal.WriteInt16(format, 12, (short)BytesPerFrame);
+            Marshal.WriteInt16(format, 14, 16);
+            Marshal.WriteInt16(format, 16, 0);
+
+            var hr = client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                BufferDuration100ns, 0, format, IntPtr.Zero);
+            if (hr == E_ACCESSDENIED)
+            {
+                Marshal.ReleaseComObject(client);
+                error = "Windows 不允许使用麦克风（设置 → 隐私和安全性 → 麦克风）";
+                return null;
+            }
+
+            Marshal.ThrowExceptionForHR(hr);
+            return new AudioCapture(client, CaptureService(client), sampleRate, Channels, 16, isFloat: false, decimation: 1);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException)
+        {
+            error = ex.HResult == E_ACCESSDENIED
+                ? "Windows 不允许使用麦克风（设置 → 隐私和安全性 → 麦克风）"
+                : $"无法打开麦克风：{ex.Message}";
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(format);
+        }
+    }
+
+    /// <summary>激活默认播放 / 录音设备的 IAudioClient；没有设备时返回 null。</summary>
+    private static IAudioClient? ActivateDefault(EDataFlow flow)
+    {
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        if (enumerator.GetDefaultAudioEndpoint(flow, ERole.Console, out var device) != 0 || device is null)
+        {
+            return null;
+        }
+
+        var iid = typeof(IAudioClient).GUID;
+        Marshal.ThrowExceptionForHR(device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out var clientObject));
+        return (IAudioClient)clientObject;
+    }
+
+    private static IAudioCaptureClient CaptureService(IAudioClient client)
+    {
+        var captureIid = typeof(IAudioCaptureClient).GUID;
+        Marshal.ThrowExceptionForHR(client.GetService(ref captureIid, out var captureObject));
+        return (IAudioCaptureClient)captureObject;
     }
 
     public void Start() => Marshal.ThrowExceptionForHR(_client.Start());
@@ -240,6 +310,9 @@ internal sealed class SystemAudioCapture : IDisposable
     private const int CLSCTX_ALL = 0x17;
     private const int AUDCLNT_SHAREMODE_SHARED = 0;
     private const int AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
+    private const int AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000;
+    private const int AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = unchecked((int)0x80000000);
+    private const int E_ACCESSDENIED = unchecked((int)0x80070005);
     private const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
     private const ushort WAVE_FORMAT_PCM = 1;
     private const ushort WAVE_FORMAT_IEEE_FLOAT = 3;
@@ -250,6 +323,7 @@ internal sealed class SystemAudioCapture : IDisposable
     private enum EDataFlow
     {
         Render = 0,
+        Capture = 1,
     }
 
     private enum ERole

@@ -321,7 +321,7 @@ internal static class Program
             cursor,
             appWindows,
             overlayFactory: PlatformSelectionOverlay.Factory,
-            recording: new ScreenRecordingSessionAdapter());
+            recording: new ScreenRecordingSessionAdapter(settings));
 
         var hooks = new AppModelHooks
         {

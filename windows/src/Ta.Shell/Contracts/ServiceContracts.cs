@@ -426,7 +426,7 @@ public sealed record ScreenRecordingOutcome
 {
     private ScreenRecordingOutcome(
         bool wasCancelled, string? failureMessage, string? path, TimeSpan duration, int width, int height,
-        bool hasAudio = false, string? audioNote = null)
+        bool hasSystemAudio = false, bool hasMicrophone = false, string? audioNote = null)
     {
         WasCancelled = wasCancelled;
         FailureMessage = failureMessage;
@@ -434,7 +434,8 @@ public sealed record ScreenRecordingOutcome
         Duration = duration;
         Width = width;
         Height = height;
-        HasAudio = hasAudio;
+        HasSystemAudio = hasSystemAudio;
+        HasMicrophone = hasMicrophone;
         AudioNote = audioNote;
     }
 
@@ -444,13 +445,17 @@ public sealed record ScreenRecordingOutcome
         new(false, message ?? "录屏失败", null, TimeSpan.Zero, 0, 0);
 
     public static ScreenRecordingOutcome Completed(
-        string path, TimeSpan duration, int width, int height, bool hasAudio = false, string? audioNote = null) =>
-        new(false, null, path, duration, width, height, hasAudio, audioNote);
+        string path, TimeSpan duration, int width, int height,
+        bool hasSystemAudio = false, bool hasMicrophone = false, string? audioNote = null) =>
+        new(false, null, path, duration, width, height, hasSystemAudio, hasMicrophone, audioNote);
 
     /// <summary>视频里是否录了电脑声音。</summary>
-    public bool HasAudio { get; }
+    public bool HasSystemAudio { get; }
 
-    /// <summary>没录到声音的原因；录了声音时为 null。</summary>
+    /// <summary>视频里是否录了麦克风。</summary>
+    public bool HasMicrophone { get; }
+
+    /// <summary>要录的声音有哪一路没录到、为什么；都录到时为 null。</summary>
     public string? AudioNote { get; }
 
     public bool WasCancelled { get; }

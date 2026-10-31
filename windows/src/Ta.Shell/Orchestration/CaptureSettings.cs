@@ -23,6 +23,12 @@ public static class SettingKeys
     public const string TranslationTargetLanguage = "translationTargetLanguage";
     public const string TranslationDefaultMode = "translationDefaultMode";
     public const string TranslationUsesVisionFallback = "translationUsesVisionFallback";
+
+    /// <summary>snapkit V2c：录屏时录电脑声音，默认 true。</summary>
+    public const string RecordSystemAudio = "recordSystemAudio";
+
+    /// <summary>snapkit V2c：录屏时录麦克风，默认 false。</summary>
+    public const string RecordMicrophone = "recordMicrophone";
 }
 
 /// <summary>

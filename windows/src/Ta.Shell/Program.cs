@@ -139,6 +139,21 @@ internal static class Program
         return false;
     }
 
+    /// <summary>按设置写入或删除开机启动项，并记日志。</summary>
+    private static void SyncLaunchAtLogin(bool enabled)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe))
+        {
+            return;
+        }
+
+        var error = Platform.LaunchAtLogin.Sync(enabled, exe);
+        Log(error is null
+            ? enabled ? $"开机自动启动：已开启（{exe}）" : "开机自动启动：已关闭"
+            : $"开机自动启动设置失败：{error}");
+    }
+
     /// <summary>原实例已经退出（互斥被遗弃或已释放）时拿到互斥并返回 true。</summary>
     private static bool TryTakeOverMutex(Mutex mutex)
     {
@@ -340,6 +355,10 @@ internal static class Program
         var hotKeysReloadPending = 0;
         settings.Changed += () => Interlocked.Exchange(ref hotKeysReloadPending, 1);
 
+        // snapkit：开机自动启动跟着设置走；设置页改了开关也在这里同步（见主循环）。
+        var launchAtLogin = settings.ReadBool(SettingKeys.LaunchAtLogin, true);
+        SyncLaunchAtLogin(launchAtLogin);
+
         // ── 编排层 ───────────────────────────────────────────────────────────
         var resultTextWindow = new UI.ResultTextWindow(clipboard, settings);
         var router = new CaptureActionRouter(
@@ -498,6 +517,13 @@ internal static class Program
                 catch (Exception error)
                 {
                     Log($"重载快捷键失败：{error.Message}");
+                }
+
+                var wanted = settings.ReadBool(SettingKeys.LaunchAtLogin, true);
+                if (wanted != launchAtLogin)
+                {
+                    launchAtLogin = wanted;
+                    SyncLaunchAtLogin(wanted);
                 }
             }
 

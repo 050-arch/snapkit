@@ -18,6 +18,7 @@ public sealed class GeneralPage : TaTabPage
     private TextBlock _historyHint = null!;
     private TaToggleRow _recordSystemAudio = null!;
     private TaToggleRow _recordMicrophone = null!;
+    private TaToggleRow _launchAtLogin = null!;
 
     /// <summary>构造。</summary>
     public GeneralPage(TaServices services)
@@ -90,7 +91,19 @@ public sealed class GeneralPage : TaTabPage
         _recordMicrophone.Toggled += (_, _) =>
             Services.Settings.SetBool(SettingsKeys.RecordMicrophone, _recordMicrophone.IsOn);
 
+        _launchAtLogin = new TaToggleRow(
+            "开机自动启动",
+            detail: "登录 Windows 后在托盘里安静启动，按 Alt+A 就能截图；可在任务管理器“启动应用”里看到",
+            isOn: Services.Settings.GetBool(SettingsKeys.LaunchAtLogin, SettingsDefaults.LaunchAtLogin));
+        _launchAtLogin.Toggled += (_, _) =>
+            Services.Settings.SetBool(SettingsKeys.LaunchAtLogin, _launchAtLogin.IsOn);
+
         return Page(
+            new TaCard(
+                _launchAtLogin,
+                new System.Windows.Thickness(14),
+                12,
+                Brand.TaBrushes.ElevatedPaper84),
             new TaCard(
                 TaLayout.V(
                     10,

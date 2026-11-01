@@ -32,6 +32,9 @@ public static class SettingsKeys
     /// <summary>录屏时录麦克风，默认 **false**。</summary>
     public const string RecordMicrophone = "recordMicrophone";
 
+    /// <summary>开机自动启动，默认 **true**。由 snapkit 主程序写入系统启动项。</summary>
+    public const string LaunchAtLogin = "launchAtLogin";
+
     // ---- 识别 ----
 
     /// <summary>识别路由，默认 <c>localOCR</c>。</summary>
@@ -150,6 +153,9 @@ public static class SettingsDefaults
 
     /// <summary>录屏录麦克风默认 **false**。</summary>
     public const bool RecordMicrophone = false;
+
+    /// <summary>开机自动启动默认 **true**。</summary>
+    public const bool LaunchAtLogin = true;
 
     /// <summary>自动合并疑似断行默认 **false**。</summary>
     public const bool MergeWrappedLines = false;

@@ -114,6 +114,9 @@ public static class AppLaunchPolicy
     public const string CaptureLongArgument = "--capture-long";
     public const string PinClipboardArgument = "--pin-clipboard";
 
+    /// <summary>snapkit：开机自动启动时带的参数。只进托盘，不弹欢迎窗。</summary>
+    public const string AutostartArgument = "--autostart";
+
     /// <summary>单实例命令转发管道。第二实例把启动参数写进来后退出，由首实例执行。</summary>
     // snapkit：与上游 Ta 区分，两者可同时运行。
     public const string CommandPipeName = "snapkit\\shell-commands";
@@ -212,6 +215,12 @@ public static class AppLaunchPolicy
         if (has.Contains(PinClipboardArgument))
         {
             return new LaunchPlan(AppLaunchMode.Normal, LaunchAction.SchedulePinClipboard, null, LaunchCaptureDelay);
+        }
+
+        // snapkit：开机自动启动时安静地进托盘。
+        if (has.Contains(AutostartArgument))
+        {
+            return new LaunchPlan(AppLaunchMode.Normal, LaunchAction.None, null, TimeSpan.Zero);
         }
 
         // 5. 默认显示欢迎页（:120-126）。

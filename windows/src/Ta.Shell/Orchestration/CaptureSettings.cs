@@ -35,6 +35,9 @@ public static class SettingKeys
 
     /// <summary>snapkit V2c：录屏时录麦克风，默认 false。</summary>
     public const string RecordMicrophone = "recordMicrophone";
+
+    /// <summary>snapkit：开机自动启动，默认 true。</summary>
+    public const string LaunchAtLogin = "launchAtLogin";
 }
 
 /// <summary>

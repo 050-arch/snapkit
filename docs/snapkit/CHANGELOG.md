@@ -10,7 +10,8 @@ snapkit 是基于 [kangarooking/Ta](https://github.com/kangarooking/Ta)（MIT）
 
 | 阶段 | 日期 | 提交 | 内容 | 测试 | 详细文档 |
 |---|---|---|---|---|---|
-| F2 | 2026-10-31 | 见下 | 修复：截图粘贴不到微信、飞书等聊天窗口 | 1500 通过 | 本文件 F2 节 |
+| A1 | 2026-11-01 | 见下 | 开机自动启动（默认开启），开机时只进托盘 | 1503 通过 | 本文件 A1 节 |
+| F2 | 2026-10-31 | `719789c` | 修复：截图粘贴不到微信、飞书等聊天窗口 | 1500 通过 | 本文件 F2 节 |
 | F1 | 2026-10-31 | `21c91a1` | 修复：启动两次后 Alt+A 失灵 | 1498 通过 | 本文件 F1 节 |
 | O2 | 2026-10-31 | `5de0c21` | 复制格式可选、结果框可调大小、原位翻译图修好 | 1494 通过 | [o1-ocr-layout.md](o1-ocr-layout.md#o2-formats-a-resizable-result-window-and-a-readable-in-place-translation) |
 | O1 | 2026-10-31 | `9868939` | 提取文字、翻译与截图 1:1 一致（PaddleOCR） | 1474 通过 | [o1-ocr-layout.md](o1-ocr-layout.md) |
@@ -33,6 +34,7 @@ snapkit 是基于 [kangarooking/Ta](https://github.com/kangarooking/Ta)（MIT）
 
 | 时间（UTC） | 版本 | 包含到 | ZIP 大小 |
 |---|---|---|---|
+| 2026-11-01 | v0.1.0-preview | A1 开机自动启动 | 113.8 MB |
 | 2026-10-31（F2 后） | v0.1.0-preview | F2 粘贴修复 | 113.8 MB |
 | 2026-10-31 16:54 | v0.1.0-preview | F1 Alt+A 修复 | 113.8 MB |
 | 2026-10-31 09:34 | v0.1.0-preview | O2 `5de0c21` | 113.8 MB |
@@ -42,6 +44,19 @@ snapkit 是基于 [kangarooking/Ta](https://github.com/kangarooking/Ta)（MIT）
 O1 起 ZIP 变大约 30 MB，是因为内置了 PaddleOCR 模型（31 MB）和 ONNX Runtime。
 
 ---
+
+## 新功能
+
+### A1（2026-11-01）开机自动启动
+
+起因：用户希望不用每次手动打开 snapkit。
+
+- 设置 → 常规 最上面新增“开机自动启动”，**默认开启**。
+- 开启时 snapkit 写入当前用户的启动项（`HKCU\...\CurrentVersion\Run`，不需要管理员权限）。任务管理器的“启动应用”里能看到它，也可以在那里关掉。
+- 开机启动时带 `--autostart`：只进托盘，不弹欢迎窗；按 Alt+A 就能截图。双击 exe 打开时仍然显示欢迎窗。
+- 每次启动都会按设置同步一次，所以 snapkit 挪到别的文件夹后，启动项的路径也会跟着更新。关掉开关后，启动项会删除。
+- 用户当前安装的那一份，已经直接写好启动项，指向 `D:\download APP\SNAPKIT\snapkit.exe`。那一份是旧版本，不认识 `--autostart`，所以下次开机仍会弹一次欢迎窗；换成这一版后就不弹了。
+- 验证：新增 3 个测试，包括在单独的测试注册表键上写入、改路径、删除；全部测试 1503 个。钉图的那个真机测试在整套并行跑时又失败了 1 次，单独跑通过。还没有真的重启电脑验证。
 
 ## 修复
 

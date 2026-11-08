@@ -96,6 +96,54 @@ public class SelectionModelTests
     }
 
     [Fact]
+    public void 窗口之外的地方对应整个屏幕_单击截全屏()
+    {
+        var model = new SelectionModel(Screen);
+        model.SetSnapTargets(new[] { new PixelRect(200, 200, 600, 500) }, 1500, 900);
+
+        Assert.Equal(Screen, model.HoverTarget);
+
+        model.MouseDown(1500, 900);
+        model.MouseUp(1500, 900);
+
+        Assert.Equal(SelectionPhase.Selected, model.Phase);
+        Assert.Equal(Screen, model.Selection);
+    }
+
+    [Fact]
+    public void 窗口列表送达前不整屏高亮()
+    {
+        var model = new SelectionModel(Screen);
+
+        model.MouseMove(1500, 900);
+
+        Assert.Null(model.HoverTarget);
+    }
+
+    [Fact]
+    public void CtrlA_选中整个屏幕_已有选区时也替换()
+    {
+        var idle = new SelectionModel(Screen);
+        Assert.True(idle.SelectAll());
+        Assert.Equal(Screen, idle.Selection);
+        Assert.Equal(SelectionPhase.Selected, idle.Phase);
+
+        var selected = Drawn(100, 100, 300, 250);
+        Assert.True(selected.SelectAll());
+        Assert.Equal(Screen, selected.Selection);
+    }
+
+    [Fact]
+    public void CtrlA_开始标注后不改选区()
+    {
+        var model = Drawn(100, 100, 300, 250);
+        model.IsLocked = true;
+
+        Assert.False(model.SelectAll());
+        Assert.Equal(new PixelRect(100, 100, 300, 250), model.Selection);
+    }
+
+    [Fact]
     public void 吸附目标被裁到屏幕内()
     {
         var model = new SelectionModel(Screen);

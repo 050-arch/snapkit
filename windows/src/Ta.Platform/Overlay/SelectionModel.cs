@@ -81,6 +81,7 @@ public sealed class SelectionModel
     public const int HandleRadius = 6;
 
     private IReadOnlyList<PixelRect> _snapTargets = Array.Empty<PixelRect>();
+    private bool _snapTargetsReady;
     private int _anchorX;
     private int _anchorY;
     private SelectionHit _adjusting;
@@ -123,6 +124,7 @@ public sealed class SelectionModel
             .Select(t => t.Intersect(Bounds))
             .Where(t => !t.IsEmpty)
             .ToList();
+        _snapTargetsReady = true;
 
         if (Phase == SelectionPhase.Idle)
         {
@@ -195,7 +197,7 @@ public sealed class SelectionModel
                 var moved = Math.Abs(x - _anchorX) + Math.Abs(y - _anchorY);
                 if (moved < DragThreshold)
                 {
-                    // 单击：有吸附窗口就选中整窗，否则什么也不发生。
+                    // 单击：选中吸附的窗口（桌面、任务栏处是整个屏幕）；没有吸附目标时什么也不发生。
                     if (HoverTarget is { } target)
                     {
                         SetSelection(target);
@@ -246,6 +248,20 @@ public sealed class SelectionModel
         Reset();
         HoverTarget = TargetAt(cursorX, cursorY);
         return false;
+    }
+
+    /// <summary>
+    /// 选中整个屏幕（Ctrl+A）。开始标注后选区已锁定，不响应。返回是否改变了选区。
+    /// </summary>
+    public bool SelectAll()
+    {
+        if (IsLocked || Phase is not (SelectionPhase.Idle or SelectionPhase.Selected))
+        {
+            return false;
+        }
+
+        SetSelection(Bounds);
+        return true;
     }
 
     /// <summary>方向键微调：已有选区时整体平移，保持在边界内。</summary>
@@ -301,7 +317,9 @@ public sealed class SelectionModel
             }
         }
 
-        return null;
+        // 对标微信：桌面、任务栏这类不在吸附列表里的地方对应整个屏幕，单击即截全屏。
+        // 窗口列表送达前不回退，免得一打开就整屏高亮再跳到窗口上。
+        return _snapTargetsReady ? Bounds : null;
     }
 
     /// <summary>按命中部位把起始选区平移/拉伸 (dx, dy)，结果规范化并限制在边界内。</summary>

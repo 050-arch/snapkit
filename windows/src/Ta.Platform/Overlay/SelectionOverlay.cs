@@ -39,6 +39,7 @@ public sealed class SelectionOverlay : IDisposable
     private const int VkC = 0x43;
     private const int VkZ = 0x5A;
     private const int VkS = 0x53;
+    private const int VkA = 0x41;
 
     private static readonly ConcurrentDictionary<IntPtr, OverlayState> States = new();
     private static readonly object ClassLock = new();
@@ -312,6 +313,8 @@ public sealed class SelectionOverlay : IDisposable
                 phase == SelectionPhase.Selected && !state.Model.IsLocked,
             VkC => ShowsMagnifier(state),
             VkZ => Native.IsKeyDown(Native.VK_CONTROL) && state.Annotations.CanUndo,
+            VkA => Native.IsKeyDown(Native.VK_CONTROL) && !state.Model.IsLocked
+                   && phase is SelectionPhase.Idle or SelectionPhase.Selected,
             VkS => Native.IsKeyDown(Native.VK_CONTROL) && state.Options.QuickSaveAction is not null
                    && state.UsesToolbar && state.ScreenSelection() is not null,
             Native.VK_DELETE or Native.VK_BACK => state.Annotations.Selected is not null,
@@ -344,6 +347,10 @@ public sealed class SelectionOverlay : IDisposable
             case VkZ:
                 Undo(state);
                 return;
+
+            case VkA:
+                state.Model.SelectAll();
+                break;
 
             case VkS:
                 CompleteSelected(state, OverlayTrigger.EnterKey, state.Options.QuickSaveAction);

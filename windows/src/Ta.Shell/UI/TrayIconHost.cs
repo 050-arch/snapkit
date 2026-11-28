@@ -61,6 +61,13 @@ public sealed class TrayIconHost : IDisposable
     /// <summary>popover 打开/关闭（供应用层同步自身窗口可见性）。</summary>
     public event Action<bool>? PopoverVisibilityChanged;
 
+    /// <summary>snapkit：“最近”区的数据来源，每次打开面板时取一次。</summary>
+    public Func<IReadOnlyList<Platform.RecentCapture>>? RecentProvider { get; set; }
+
+    private IReadOnlyList<Platform.RecentCapture> _recent = Array.Empty<Platform.RecentCapture>();
+    private int _hoveredRecent = -1;
+    private bool _hoveredReveal;
+
     public bool IsPopoverOpen => _popover?.IsVisible ?? false;
 
     /// <summary>popover 的窗口句柄；尚未创建时为 <see cref="IntPtr.Zero"/>。</summary>
@@ -213,9 +220,31 @@ public sealed class TrayIconHost : IDisposable
             }
         }
 
+        _recent = LoadRecent();
+        _hoveredRecent = -1;
+
+        // snapkit：贴着托盘所在屏幕的右下角弹出（上游没有设位置，面板总出现在屏幕左上角）。
+        var area = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+        _popover.MoveTo(new Point(
+            area.Right - (int)MenuBarLayout.Width - 12,
+            Math.Max(area.Top, area.Bottom - (int)MenuBarLayout.Height - 12)));
+
         RenderPopover();
         _popover.Show();
         PopoverVisibilityChanged?.Invoke(true);
+    }
+
+    private IReadOnlyList<Platform.RecentCapture> LoadRecent()
+    {
+        try
+        {
+            return RecentProvider?.Invoke() ?? Array.Empty<Platform.RecentCapture>();
+        }
+        catch (Exception error)
+        {
+            Ta.Shell.Program.Log($"读取最近截图失败: {error.Message}");
+            return Array.Empty<Platform.RecentCapture>();
+        }
     }
 
     public void ClosePopover()
@@ -269,9 +298,15 @@ public sealed class TrayIconHost : IDisposable
         var hovered = MenuBarLayout.HitTestEntry(
             MenuBarLayout.BuildEntries(_shortcuts).Count, clientPoint);
 
-        if (hovered != _hoveredIndex)
+        var recentHit = MenuBarLayout.HitTestRecent(_recent.Count, clientPoint);
+        var hoveredRecent = recentHit.Kind is RecentHitKind.Open or RecentHitKind.Reveal ? recentHit.Index : -1;
+        var hoveredReveal = recentHit.Kind == RecentHitKind.Reveal;
+
+        if (hovered != _hoveredIndex || hoveredRecent != _hoveredRecent || hoveredReveal != _hoveredReveal)
         {
             _hoveredIndex = hovered;
+            _hoveredRecent = hoveredRecent;
+            _hoveredReveal = hoveredReveal;
             RenderPopover();
         }
     }
@@ -280,6 +315,30 @@ public sealed class TrayIconHost : IDisposable
 
     private void OnPopoverMouseUp(Point clientPoint)
     {
+        // 0. snapkit：“最近”区 —— 打开文件、在文件夹中显示、打开截图/录屏文件夹。
+        var recentHit = MenuBarLayout.HitTestRecent(_recent.Count, clientPoint);
+        if (recentHit.Kind != RecentHitKind.None)
+        {
+            ClosePopover();
+            switch (recentHit.Kind)
+            {
+                case RecentHitKind.Open:
+                    RecentThumbnails.Open(_recent[recentHit.Index].Path);
+                    break;
+                case RecentHitKind.Reveal:
+                    RecentThumbnails.Reveal(_recent[recentHit.Index].Path);
+                    break;
+                case RecentHitKind.ScreenshotFolder:
+                    RecentThumbnails.OpenFolder(Platform.CaptureHistory.ScreenshotDirectory);
+                    break;
+                case RecentHitKind.RecordingFolder:
+                    RecentThumbnails.OpenFolder(Platform.CaptureHistory.RecordingDirectory);
+                    break;
+            }
+
+            return;
+        }
+
         // 1. 先看是不是点了钉图管理区 / 底栏的链接。
         var link = MenuBarLayout.HitTestLink(clientPoint);
         if (link is not null)
@@ -324,9 +383,11 @@ public sealed class TrayIconHost : IDisposable
 
     private void OnPopoverMouseLeave()
     {
-        if (_hoveredIndex != -1)
+        if (_hoveredIndex != -1 || _hoveredRecent != -1)
         {
             _hoveredIndex = -1;
+            _hoveredRecent = -1;
+            _hoveredReveal = false;
             RenderPopover();
         }
     }
@@ -471,6 +532,10 @@ public sealed class TrayIconHost : IDisposable
 
         DrawDivider(g, (int)MenuBarLayout.HeaderHeight, width);
 
+        // ── snapkit：最近的截图和录屏 ──────────────────────────────────────
+        DrawRecentSection(g, width);
+        DrawDivider(g, (int)(MenuBarLayout.RecentSectionTop + MenuBarLayout.RecentSectionHeight), width);
+
         // ── 六个截图入口（:37-92）─────────────────────────────────────────
         var entries = MenuBarLayout.BuildEntries(_shortcuts);
         for (var i = 0; i < entries.Count; i++)
@@ -571,6 +636,127 @@ public sealed class TrayIconHost : IDisposable
         var shortcutWidth = g.MeasureString(entry.Shortcut, shortcutFont).Width;
         g.DrawString(entry.Shortcut, shortcutFont, shortcutBrush,
             new PointF(rect.Right - 10 - shortcutWidth, rect.Y + 21));
+    }
+
+    private void DrawRecentSection(Graphics g, int width)
+    {
+        var top = (float)MenuBarLayout.RecentSectionTop;
+
+        using var headingFont = TaPalette.BodyFont(11, FontStyle.Bold);
+        using var mutedBrush = new SolidBrush(TaPalette.MutedInk);
+        g.DrawString("最近", headingFont, mutedBrush, new PointF(14, top + 8));
+
+        using var linkFont = TaPalette.BodyFont(10);
+        using var linkBrush = new SolidBrush(TaPalette.Cinnabar);
+        using var rightAlign = new StringFormat
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        g.DrawString("截图文件夹", linkFont, linkBrush, MenuBarLayout.RecentFolderLinkRect(0), rightAlign);
+        g.DrawString("录屏文件夹", linkFont, linkBrush, MenuBarLayout.RecentFolderLinkRect(1), rightAlign);
+
+        using var titleFont = TaPalette.BodyFont(11, FontStyle.Bold);
+        using var titleBrush = new SolidBrush(TaPalette.Ink);
+        using var captionFont = TaPalette.BodyFont(9.5);
+
+        if (_recent.Count == 0)
+        {
+            var empty = MenuBarLayout.RecentRowRect(0);
+            g.DrawString("还没有截图或录屏。按 Alt+A 截一张，这里就能看到。", captionFont, mutedBrush,
+                new RectangleF(empty.X + 8, empty.Y, empty.Width - 16, empty.Height),
+                new StringFormat { LineAlignment = StringAlignment.Center });
+            return;
+        }
+
+        var now = DateTime.Now;
+        for (var i = 0; i < Math.Min(_recent.Count, MenuBarLayout.RecentRowCount); i++)
+        {
+            var item = _recent[i];
+            var row = MenuBarLayout.RecentRowRect(i);
+
+            if (i == _hoveredRecent)
+            {
+                using var rowPath = RoundedRect(row, 8);
+                using var hover = new SolidBrush(TaPalette.CinnabarHover);
+                g.FillPath(hover, rowPath);
+            }
+
+            var thumb = new RectangleF(row.X + 6, row.Y + ((row.Height - (float)MenuBarLayout.RecentThumbHeight) / 2),
+                (float)MenuBarLayout.RecentThumbWidth, (float)MenuBarLayout.RecentThumbHeight);
+            DrawThumbnail(g, item, thumb);
+
+            var textLeft = thumb.Right + 10;
+            var kind = item.Kind == Platform.RecentCaptureKind.Recording ? "录屏" : "截图";
+            g.DrawString($"{kind} · {MenuBarLayout.FormatSize(item.Bytes)}", titleFont, titleBrush,
+                new PointF(textLeft, row.Y + 4));
+            g.DrawString(MenuBarLayout.FormatWhen(item.Time, now), captionFont, mutedBrush,
+                new PointF(textLeft, row.Y + 23));
+
+            DrawRevealButton(g, MenuBarLayout.RecentRevealRect(i), i == _hoveredRecent && _hoveredReveal);
+        }
+    }
+
+    private static void DrawThumbnail(Graphics g, Platform.RecentCapture item, RectangleF bounds)
+    {
+        using var clip = RoundedRect(bounds, 4);
+        using (var backing = new SolidBrush(TaPalette.ElevatedPaper))
+        {
+            g.FillPath(backing, clip);
+        }
+
+        var image = RecentThumbnails.Get(item, new Size((int)bounds.Width, (int)bounds.Height));
+        if (image is not null)
+        {
+            // 铺满缩略图框，多出的部分裁掉（和资源管理器的大图标一样）。
+            var scale = Math.Max(bounds.Width / image.Width, bounds.Height / image.Height);
+            var drawn = new SizeF(image.Width * scale, image.Height * scale);
+            var state = g.Save();
+            g.SetClip(clip, System.Drawing.Drawing2D.CombineMode.Intersect);
+            g.DrawImage(image, new RectangleF(
+                bounds.X + ((bounds.Width - drawn.Width) / 2),
+                bounds.Y + ((bounds.Height - drawn.Height) / 2),
+                drawn.Width, drawn.Height));
+            g.Restore(state);
+        }
+
+        if (item.Kind == Platform.RecentCaptureKind.Recording)
+        {
+            // 录屏：中间一个半透明圆底的播放三角，一眼看出是视频。
+            var cx = bounds.X + (bounds.Width / 2);
+            var cy = bounds.Y + (bounds.Height / 2);
+            using var disc = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+            g.FillEllipse(disc, cx - 10, cy - 10, 20, 20);
+            using var play = new SolidBrush(Color.White);
+            g.FillPolygon(play, new[] { new PointF(cx - 3, cy - 5), new PointF(cx - 3, cy + 5), new PointF(cx + 5, cy) });
+        }
+
+        using var edge = new Pen(TaPalette.Hairline, 1);
+        g.DrawPath(edge, clip);
+    }
+
+    private static void DrawRevealButton(Graphics g, RectangleF bounds, bool hovered)
+    {
+        if (hovered)
+        {
+            using var path = RoundedRect(RectangleF.Inflate(bounds, -3, -6), 6);
+            using var fill = new SolidBrush(Color.FromArgb(40, TaPalette.Cinnabar));
+            g.FillPath(fill, path);
+        }
+
+        // 文件夹图标：16×12，后片带折角的标签。
+        var x = bounds.X + ((bounds.Width - 16) / 2);
+        var y = bounds.Y + ((bounds.Height - 12) / 2);
+        using var folder = new System.Drawing.Drawing2D.GraphicsPath();
+        folder.AddLines(new[]
+        {
+            new PointF(x, y + 1), new PointF(x + 5, y + 1), new PointF(x + 7, y + 3),
+            new PointF(x + 16, y + 3), new PointF(x + 16, y + 12), new PointF(x, y + 12),
+        });
+        folder.CloseFigure();
+        using var pen = new Pen(hovered ? TaPalette.Cinnabar : TaPalette.MutedInk, 1.4f);
+        g.DrawPath(pen, folder);
     }
 
     private static void DrawDivider(Graphics g, int y, int width)

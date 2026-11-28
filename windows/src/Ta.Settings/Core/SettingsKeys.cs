@@ -21,7 +21,7 @@ public static class SettingsKeys
     /// <summary>结果条时长，默认 3（滑块 1.5…8 步进 0.5）。</summary>
     public const string ResultBarDuration = "resultBarDuration";
 
-    /// <summary>是否保存截图历史，默认 false。</summary>
+    /// <summary>是否保存截图历史（图片\snapkit\最近截图），snapkit 默认 **true**（上游 false）。</summary>
     public const string SaveHistory = "saveHistory";
 
     // ---- 录屏（snapkit V2c）----
@@ -156,6 +156,9 @@ public static class SettingsDefaults
 
     /// <summary>开机自动启动默认 **true**。</summary>
     public const bool LaunchAtLogin = true;
+
+    /// <summary>保存截图历史默认 **true**：托盘面板的“最近”要用。</summary>
+    public const bool SaveHistory = true;
 
     /// <summary>自动合并疑似断行默认 **false**。</summary>
     public const bool MergeWrappedLines = false;

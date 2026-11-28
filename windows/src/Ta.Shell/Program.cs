@@ -364,7 +364,8 @@ internal static class Program
         var router = new CaptureActionRouter(
             ocr, multimodal, translation, editor, pins, encoder, clipboard, exporter,
             resultBar, settings, confirmCloudEnhancement: ConfirmCloudEnhancement,
-            resultText: resultTextWindow);
+            resultText: resultTextWindow,
+            history: new CaptureHistory(CaptureHistory.HistoryDirectory));
 
         var coordinator = new CaptureCoordinator(
             capture,
@@ -425,6 +426,9 @@ internal static class Program
         };
 
         tray.PinActionRequested += app.HandlePinAction;
+
+        // snapkit：点托盘图标，面板顶部列出最近的截图和录屏。
+        tray.RecentProvider = () => CaptureHistory.Latest(MenuBarLayout.RecentRowCount);
 
         tray.FooterActionRequested += id =>
         {

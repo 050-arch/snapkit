@@ -109,6 +109,24 @@ public sealed record MenuBarLink
     public RectangleF Bounds { get; }
 }
 
+/// <summary>“最近”区点到了什么。</summary>
+public enum RecentHitKind
+{
+    None,
+
+    /// <summary>整行：打开这个文件。</summary>
+    Open,
+
+    /// <summary>行尾文件夹按钮：在文件夹中显示。</summary>
+    Reveal,
+
+    ScreenshotFolder,
+
+    RecordingFolder,
+}
+
+public readonly record struct RecentHit(RecentHitKind Kind, int Index);
+
 public enum MenuBarLinkSection
 {
     /// <summary>钉图管理区。点击后派发 <c>PinActionRequested</c>。</summary>
@@ -124,8 +142,10 @@ public static class MenuBarLayout
     /// <summary>popover 宽度。Mac 版 contentSize.width = 326（MenuBarController.swift:34）。</summary>
     public const double Width = 326;
 
-    /// <summary>popover 高度。Mac 版 contentSize.height = 574。</summary>
-    public const double Height = 574;
+    /// <summary>
+    /// popover 高度：内容决定（Mac 版固定 574）。snapkit 加了“最近”区，并让底栏完整露出。
+    /// </summary>
+    public static double Height => FooterTop(BuildEntries().Count) + FooterHeight;
 
     /// <summary>顶部信息区高度。对应 .padding(14) + 图标 38 + 两行文字。</summary>
     public const double HeaderHeight = 66;
@@ -172,8 +192,115 @@ public static class MenuBarLayout
     /// <summary>分隔线高度。</summary>
     public const double DividerHeight = 1;
 
-    /// <summary>入口列表起始 Y（头部之后）。</summary>
-    public static double EntryListTop => HeaderHeight + DividerHeight + EntryListPadding;
+    // ── snapkit：“最近”区（头部之下）：最近的截图和录屏，可打开文件或所在文件夹 ──
+
+    /// <summary>“最近”区显示几条。</summary>
+    public const int RecentRowCount = 3;
+
+    /// <summary>“最近”标题行高度（右侧是“截图文件夹 · 录屏文件夹”）。</summary>
+    public const double RecentHeadingHeight = 30;
+
+    /// <summary>每条的行高（含 4 像素间距）。</summary>
+    public const double RecentRowHeight = 48;
+
+    /// <summary>缩略图尺寸。</summary>
+    public const double RecentThumbWidth = 56;
+
+    public const double RecentThumbHeight = 36;
+
+    /// <summary>行尾“在文件夹中显示”按钮宽度。</summary>
+    public const double RecentRevealWidth = 36;
+
+    /// <summary>“最近”区底部留白。</summary>
+    public const double RecentBottomPadding = 6;
+
+    /// <summary>“最近”区起始 Y。</summary>
+    public static double RecentSectionTop => HeaderHeight + DividerHeight;
+
+    /// <summary>“最近”区高度。</summary>
+    public static double RecentSectionHeight =>
+        RecentHeadingHeight + (RecentRowCount * RecentRowHeight) + RecentBottomPadding;
+
+    /// <summary>第 <paramref name="index"/> 条的整行矩形（点它打开文件）。</summary>
+    public static RectangleF RecentRowRect(int index) => new(
+        (float)EntryListPadding,
+        (float)(RecentSectionTop + RecentHeadingHeight + (index * RecentRowHeight)),
+        (float)(Width - (EntryListPadding * 2)),
+        (float)(RecentRowHeight - 4));
+
+    /// <summary>行尾文件夹按钮（点它打开所在文件夹并选中这个文件）。</summary>
+    public static RectangleF RecentRevealRect(int index)
+    {
+        var row = RecentRowRect(index);
+        return new RectangleF(row.Right - (float)RecentRevealWidth, row.Y, (float)RecentRevealWidth, row.Height);
+    }
+
+    /// <summary>标题行右侧的两个文件夹链接：0 = 截图文件夹，1 = 录屏文件夹。</summary>
+    public static RectangleF RecentFolderLinkRect(int which)
+    {
+        const float linkWidth = 78;
+        const float gap = 8;
+        var right = (float)(Width - 14);
+        var x = which == 1 ? right - linkWidth : right - linkWidth - gap - linkWidth;
+        return new RectangleF(x, (float)RecentSectionTop + 4, linkWidth, (float)RecentHeadingHeight - 8);
+    }
+
+    /// <summary>“最近”区命中测试。<paramref name="itemCount"/> 是实际有几条。</summary>
+    public static RecentHit HitTestRecent(int itemCount, System.Drawing.Point clientPoint)
+    {
+        for (var which = 0; which < 2; which++)
+        {
+            if (RecentFolderLinkRect(which).Contains(clientPoint))
+            {
+                return new RecentHit(which == 0 ? RecentHitKind.ScreenshotFolder : RecentHitKind.RecordingFolder, -1);
+            }
+        }
+
+        for (var i = 0; i < Math.Min(itemCount, RecentRowCount); i++)
+        {
+            if (RecentRevealRect(i).Contains(clientPoint))
+            {
+                return new RecentHit(RecentHitKind.Reveal, i);
+            }
+
+            if (RecentRowRect(i).Contains(clientPoint))
+            {
+                return new RecentHit(RecentHitKind.Open, i);
+            }
+        }
+
+        return new RecentHit(RecentHitKind.None, -1);
+    }
+
+    /// <summary>文件大小：“860 KB”“23.8 MB”。</summary>
+    public static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 * 1024 => $"{Math.Max(1, (bytes + 512) / 1024)} KB",
+        _ => (bytes / 1024d / 1024d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB",
+    };
+
+    /// <summary>时间：今天、昨天只写时刻，今年写月日，更早带年份。</summary>
+    public static string FormatWhen(DateTime time, DateTime now)
+    {
+        var day = time.Date;
+        if (day == now.Date)
+        {
+            return $"今天 {time:HH:mm}";
+        }
+
+        if (day == now.Date.AddDays(-1))
+        {
+            return $"昨天 {time:HH:mm}";
+        }
+
+        return day.Year == now.Year
+            ? $"{time.Month}月{time.Day}日 {time:HH:mm}"
+            : $"{time.Year}年{time.Month}月{time.Day}日";
+    }
+
+    /// <summary>入口列表起始 Y（“最近”区之后）。</summary>
+    public static double EntryListTop =>
+        RecentSectionTop + RecentSectionHeight + DividerHeight + EntryListPadding;
 
     /// <summary>钉图管理区起始 Y。</summary>
     public static double PinSectionTop(int entryCount) =>

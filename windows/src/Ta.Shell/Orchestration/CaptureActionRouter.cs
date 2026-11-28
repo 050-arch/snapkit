@@ -89,6 +89,7 @@ public sealed class CaptureActionRouter
     private readonly UI.ResultTextWindow? _resultText;
     private readonly ISettingsStore? _settings;
     private readonly Func<bool>? _confirmCloudEnhancement;
+    private readonly Platform.CaptureHistory? _history;
 
     public CaptureActionRouter(
         IOcrService ocr,
@@ -102,7 +103,8 @@ public sealed class CaptureActionRouter
         IResultBarSink? resultBar = null,
         ISettingsStore? settings = null,
         Func<bool>? confirmCloudEnhancement = null,
-        UI.ResultTextWindow? resultText = null)
+        UI.ResultTextWindow? resultText = null,
+        Platform.CaptureHistory? history = null)
     {
         _ocr = ocr ?? throw new ArgumentNullException(nameof(ocr));
         _multimodal = multimodal ?? throw new ArgumentNullException(nameof(multimodal));
@@ -116,6 +118,35 @@ public sealed class CaptureActionRouter
         _resultText = resultText;
         _settings = settings;
         _confirmCloudEnhancement = confirmCloudEnhancement;
+        _history = history;
+    }
+
+    /// <summary>最近一次写入截图历史的后台任务（测试等它写完）。</summary>
+    public Task? LastHistoryWrite { get; private set; }
+
+    /// <summary>
+    /// snapkit：复制、钉图的截图各存一份到“最近截图”，托盘面板里能找到。
+    /// 在后台编码写盘，不拖慢截图；写失败只记日志。
+    /// </summary>
+    private void RecordHistory(RgbaBitmap image)
+    {
+        if (_history is null || _settings?.ReadBool(SettingKeys.SaveHistory, true) == false)
+        {
+            return;
+        }
+
+        var history = _history;
+        LastHistoryWrite = Task.Run(() =>
+        {
+            try
+            {
+                history.Save(_encoder.EncodePng(image), DateTime.Now);
+            }
+            catch (Exception error)
+            {
+                Ta.Shell.Program.Log($"保存截图历史失败: {error.GetType().Name}: {error.Message}");
+            }
+        });
     }
 
     /// <summary>
@@ -232,6 +263,7 @@ public sealed class CaptureActionRouter
             return ClipboardChanged();
         }
 
+        RecordHistory(request.Image);
         Show(ResultBarKind.Success, "已复制图片",
             $"{request.Image.Width} × {request.Image.Height}", autoHide: true);
         return CaptureOutcome.Completed("已复制图片");
@@ -243,6 +275,7 @@ public sealed class CaptureActionRouter
     private CaptureOutcome Pin(ActionRequest request)
     {
         _pins.Pin(request.Image, request.Selection);
+        RecordHistory(request.Image);
 
         Show(ResultBarKind.Success, "已钉在屏幕上",
             "拖动移动 · 滚轮缩放 · 双击关闭", autoHide: true);

@@ -65,14 +65,15 @@ public sealed class GeneralPage : TaTabPage
         _saveHistory = new TaToggleRow(
             "在本机保存截图历史",
             detail: null,
-            isOn: Services.Settings.GetBool(SettingsKeys.SaveHistory, false));
+            isOn: Services.Settings.GetBool(SettingsKeys.SaveHistory, SettingsDefaults.SaveHistory));
         _saveHistory.Toggled += (_, _) =>
+        {
             Services.Settings.SetBool(SettingsKeys.SaveHistory, _saveHistory.IsOn);
+            Refresh();
+        };
 
         _historyHint = TaPrimitives.Text(
-            Services.Settings.GetBool(SettingsKeys.SaveHistory, false)
-                ? "截图只保存在本机；云端调用仍会单独提示。"
-                : "当前不会持久化截图文件。",
+            HistoryHint(Services.Settings.GetBool(SettingsKeys.SaveHistory, SettingsDefaults.SaveHistory)),
             Brand.TaTypography.Caption,
             Brand.TaBrushes.MutedInk,
             wrap: true);
@@ -146,10 +147,12 @@ public sealed class GeneralPage : TaTabPage
     /// <inheritdoc />
     public override void Refresh()
     {
-        _historyHint.Text = _saveHistory.IsOn
-            ? "截图只保存在本机；云端调用仍会单独提示。"
-            : "当前不会持久化截图文件。";
+        _historyHint.Text = HistoryHint(_saveHistory.IsOn);
     }
+
+    private static string HistoryHint(bool on) => on
+        ? "复制和钉图的截图各存一份到“图片\\snapkit\\最近截图”，只留最近 200 张；点托盘图标就能看到最近的截图和录屏。只存在这台电脑上。"
+        : "截图只放进剪贴板，不存文件；托盘面板里只显示 Ctrl+S 保存的截图和录屏。";
 
     private static string FormatDuration(double seconds)
         => seconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " 秒";

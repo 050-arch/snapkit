@@ -38,6 +38,9 @@ public static class SettingKeys
 
     /// <summary>snapkit：开机自动启动，默认 true。</summary>
     public const string LaunchAtLogin = "launchAtLogin";
+
+    /// <summary>在本机保存截图历史（图片\snapkit\最近截图），snapkit 默认 true。</summary>
+    public const string SaveHistory = "saveHistory";
 }
 
 /// <summary>

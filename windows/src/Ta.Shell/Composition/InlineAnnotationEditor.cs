@@ -91,23 +91,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
     internal sealed partial class EditorForm : WinForms.Form
     {
-        private static readonly (string Label, AnnotationColor Color)[] Palette =
-        {
-            ("红", new AnnotationColor(1, 59.0 / 255, 48.0 / 255)),
-            ("橙", new AnnotationColor(1, 149.0 / 255, 0)),
-            ("黄", new AnnotationColor(1, 204.0 / 255, 0)),
-            ("绿", new AnnotationColor(52.0 / 255, 199.0 / 255, 89.0 / 255)),
-            ("蓝", new AnnotationColor(0, 122.0 / 255, 1)),
-            ("紫", new AnnotationColor(175.0 / 255, 82.0 / 255, 222.0 / 255)),
-            ("黑", new AnnotationColor(0.1, 0.1, 0.12)),
-            ("白", new AnnotationColor(1, 1, 1)),
-        };
-
-        private static readonly (string Label, double Width)[] Widths =
-        {
-            ("细", 3), ("中", 6), ("粗", 10), ("加粗", 16),
-        };
-
         private readonly RgbaBitmap _source;
         private readonly Func<AnnotationEditAction, RgbaBitmap, bool> _actionHandler;
 
@@ -117,8 +100,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         private AnnotationRect? _cropRect;
         private int _numberNext = 1;
 
-        private AnnotationColor _color = Palette[0].Color;
-        private double _lineWidth = 6;
         private EditorTool _tool = EditorTool.Rectangle;
 
         // 拖拽草稿（图像像素坐标）。
@@ -129,11 +110,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         private readonly WinForms.Panel _canvasPanel;
         private readonly WinForms.PictureBox _canvas;
         private readonly WinForms.Panel _toolbar;
-        private readonly List<WinForms.Button> _toolButtons = new();
-        private readonly List<WinForms.Button> _colorButtons = new();
-        private readonly List<WinForms.Button> _widthButtons = new();
-        private readonly WinForms.Button _undoButton;
-        private readonly WinForms.Button _redoButton;
         private Drawing.Bitmap? _displayImage;
 
         /// <summary>提交的动作；null 表示用户取消。</summary>
@@ -149,130 +125,40 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             ShowInTaskbar = false;
             TopMost = true; // 钉图在最前面，标注窗口不能被它挡住
             KeyPreview = true;
-            BackColor = Drawing.Color.FromArgb(24, 24, 28);
+            BackColor = ToolbarColor;
+            ShowIcon = false;
             Font = new Drawing.Font("Microsoft YaHei UI", 9f);
 
             // 窗口尺寸：图像 1:1（上限 85% 屏幕区域，超出出滚动条）。
             var screen = Screen.FromPoint(Cursor.Position).Bounds;
             var chromeWidth = 24;
-            var chromeHeight = 96;
+            var chromeHeight = ToolbarHeight + 24;
             var clientWidth = Math.Min(image.Width, (int)(screen.Width * 0.85)) + chromeWidth;
             var clientHeight = Math.Min(image.Height, (int)(screen.Height * 0.80)) + chromeHeight;
             ClientSize = new Drawing.Size(clientWidth, clientHeight);
-            MinimumSize = new Drawing.Size(970, 460);
+            MinimumSize = new Drawing.Size(760, 460);
 
             // 工具条。
             _toolbar = new WinForms.Panel
             {
                 Dock = WinForms.DockStyle.Top,
                 Height = ToolbarHeight,
-                BackColor = Drawing.Color.FromArgb(36, 36, 40),
+                BackColor = ToolbarColor,
             };
-
-            var tools = new[]
-            {
-                (EditorTool.Rectangle, "矩形"), (EditorTool.Ellipse, "椭圆"),
-                (EditorTool.Arrow, "箭头"), (EditorTool.Pen, "画笔"),
-                (EditorTool.Highlighter, "荧光笔"), (EditorTool.Text, "文字"),
-                (EditorTool.Number, "编号"), (EditorTool.MosaicBrush, "马赛克"),
-                (EditorTool.Mosaic, "打码框"), (EditorTool.Blur, "模糊"),
-                (EditorTool.Magnify, "放大镜"), (EditorTool.Eraser, "橡皮"),
-                (EditorTool.Crop, "裁剪"),
-            };
-
-            var x = 8;
-            foreach (var (tool, label) in tools)
-            {
-                var captured = tool;
-                var button = MakeToolbarButton(label, label.Length > 2 ? 58 : 40);
-                button.Click += (_, _) => SelectTool(captured);
-                _toolbar.Controls.Add(button);
-                button.Location = new Drawing.Point(x, 6);
-                x += button.Width + 3;
-                _toolButtons.Add(button);
-            }
-
-            x += 6;
-            _undoButton = MakeToolbarButton("撤销", 48);
-            _undoButton.Location = new Drawing.Point(x, 6);
-            _undoButton.Click += (_, _) => Undo();
-            _toolbar.Controls.Add(_undoButton);
-            x += 52;
-
-            _redoButton = MakeToolbarButton("重做", 48);
-            _redoButton.Location = new Drawing.Point(x, 6);
-            _redoButton.Click += (_, _) => Redo();
-            _toolbar.Controls.Add(_redoButton);
-            x += 56;
-
-            foreach (var (action, label, highlight) in new[]
-                     {
-                         (AnnotationEditAction.Copy, "复制", true),
-                         (AnnotationEditAction.Save, "保存", false),
-                         (AnnotationEditAction.Pin, "钉图", false),
-                     })
-            {
-                var captured = action;
-                var button = new WinForms.Button
-                {
-                    Text = label,
-                    Size = new Drawing.Size(56, 26),
-                    Location = new Drawing.Point(x, 6),
-                    FlatStyle = WinForms.FlatStyle.Flat,
-                    BackColor = highlight ? Drawing.Color.FromArgb(69, 130, 230) : Drawing.Color.FromArgb(56, 56, 62),
-                    ForeColor = Drawing.Color.White,
-                };
-                button.Click += (_, _) => Commit(captured);
-                _toolbar.Controls.Add(button);
-                x += 60;
-            }
-
-            // 第二行：颜色和粗细；拿着文字工具时换成写字的那一条。
-            x = 8;
-            foreach (var (label, color) in Palette)
-            {
-                var captured = color;
-                var button = new WinForms.Button
-                {
-                    Size = new Drawing.Size(26, 26),
-                    Location = new Drawing.Point(x, SecondRow + 4),
-                    FlatStyle = WinForms.FlatStyle.Flat,
-                    BackColor = Drawing.Color.FromArgb(
-                        (int)(color.Red * 255), (int)(color.Green * 255), (int)(color.Blue * 255)),
-                    Tag = label,
-                };
-                button.FlatAppearance.BorderSize = 1;
-                button.Click += (_, _) => SelectColor(captured);
-                _toolbar.Controls.Add(button);
-                x += 30;
-                _colorButtons.Add(button);
-            }
-
-            x += 6;
-            foreach (var (label, width) in Widths)
-            {
-                var captured = width;
-                var button = MakeToolbarButton(label, 40);
-                button.Click += (_, _) => SelectWidth(captured);
-                _toolbar.Controls.Add(button);
-                button.Location = new Drawing.Point(x, SecondRow + 4);
-                x += 43;
-                _widthButtons.Add(button);
-            }
 
             // 画布。
             _canvasPanel = new WinForms.Panel
             {
                 Dock = WinForms.DockStyle.Fill,
                 AutoScroll = true,
-                BackColor = Drawing.Color.FromArgb(12, 12, 16),
+                BackColor = CanvasColor,
             };
 
             _canvas = new WinForms.PictureBox
             {
                 SizeMode = WinForms.PictureBoxSizeMode.AutoSize,
                 Location = new Drawing.Point(0, 0),
-                BackColor = Drawing.Color.FromArgb(12, 12, 16),
+                BackColor = CanvasColor,
             };
             _canvas.MouseDown += OnCanvasMouseDown;
             _canvas.MouseMove += OnCanvasMouseMove;
@@ -282,6 +168,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
             Controls.Add(_canvasPanel);
             Controls.Add(_toolbar);
+            SetUpToolbar();
             SetUpText();
 
             KeyDown += OnFormKeyDown;
@@ -291,70 +178,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 Activate();
             };
             SelectTool(EditorTool.Rectangle);
-        }
-
-        private WinForms.Button MakeToolbarButton(string label, int width) => new()
-        {
-            Text = label,
-            Size = new Drawing.Size(width, 26),
-            FlatStyle = WinForms.FlatStyle.Flat,
-            BackColor = Drawing.Color.FromArgb(56, 56, 62),
-            ForeColor = Drawing.Color.White,
-            Tag = label,
-        };
-
-        // ── 工具/颜色/线宽选择 ───────────────────────────────────────
-
-        private void SelectTool(EditorTool tool)
-        {
-            _tool = tool;
-            OnToolSelected();
-            foreach (var button in _toolButtons)
-            {
-                var selected = button.Text switch
-                {
-                    "矩形" => tool == EditorTool.Rectangle,
-                    "椭圆" => tool == EditorTool.Ellipse,
-                    "箭头" => tool == EditorTool.Arrow,
-                    "画笔" => tool == EditorTool.Pen,
-                    "荧光笔" => tool == EditorTool.Highlighter,
-                    "文字" => tool == EditorTool.Text,
-                    "编号" => tool == EditorTool.Number,
-                    "马赛克" => tool == EditorTool.MosaicBrush,
-                    "打码框" => tool == EditorTool.Mosaic,
-                    "模糊" => tool == EditorTool.Blur,
-                    "放大镜" => tool == EditorTool.Magnify,
-                    "橡皮" => tool == EditorTool.Eraser,
-                    "裁剪" => tool == EditorTool.Crop,
-                    _ => false,
-                };
-                button.BackColor = selected
-                    ? Drawing.Color.FromArgb(69, 130, 230)
-                    : Drawing.Color.FromArgb(56, 56, 62);
-            }
-        }
-
-        private void SelectColor(AnnotationColor color)
-        {
-            _color = color;
-            for (var index = 0; index < _colorButtons.Count; index++)
-            {
-                _colorButtons[index].FlatAppearance.BorderSize =
-                    Palette[index].Color.Equals(color) ? 3 : 1;
-            }
-
-            _colorButtons[0].Invalidate();
-        }
-
-        private void SelectWidth(double width)
-        {
-            _lineWidth = width;
-            for (var index = 0; index < _widthButtons.Count; index++)
-            {
-                _widthButtons[index].BackColor = Widths[index].Width.Equals(width)
-                    ? Drawing.Color.FromArgb(69, 130, 230)
-                    : Drawing.Color.FromArgb(56, 56, 62);
-            }
         }
 
         // ── 鼠标交互 ─────────────────────────────────────────────────
@@ -389,7 +212,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool == EditorTool.Number)
             {
                 AppendOperation(AnnotationOperation.CreateNumber(new AnnotationNumberOperation(
-                    NewId(), point, _numberNext++, _color, Diameter: Math.Max(28, _lineWidth * 4))));
+                    NewId(), point, _numberNext++, _session.Color, Diameter: Math.Max(28, _session.LineWidth * 4))));
                 return;
             }
 
@@ -447,30 +270,30 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             {
                 case EditorTool.Rectangle when !tiny:
                     AppendOperation(AnnotationOperation.CreateRectangle(new AnnotationRectOperation(
-                        NewId(), rect, _color, _lineWidth, Dashed: false)));
+                        NewId(), rect, _session.Color, _session.LineWidth, Dashed: false)));
                     break;
 
                 case EditorTool.Ellipse when !tiny:
                     AppendOperation(AnnotationOperation.CreateEllipse(new AnnotationRectOperation(
-                        NewId(), rect, _color, _lineWidth, Dashed: false)));
+                        NewId(), rect, _session.Color, _session.LineWidth, Dashed: false)));
                     break;
 
                 case EditorTool.Arrow when !tiny:
                     AppendOperation(AnnotationOperation.CreateArrow(new AnnotationArrowOperation(
-                        NewId(), start, end, _color, _lineWidth, Dashed: false)));
+                        NewId(), start, end, _session.Color, _session.LineWidth, Dashed: false)));
                     break;
 
                 case EditorTool.Pen when _dragStroke.Count > 1:
                     AppendOperation(AnnotationOperation.CreatePen(new AnnotationStrokeOperation(
-                        NewId(), _dragStroke.ToArray(), _color, _lineWidth, Dashed: false)));
+                        NewId(), _dragStroke.ToArray(), _session.Color, _session.LineWidth, Dashed: false)));
                     break;
 
                 case EditorTool.Highlighter when _dragStroke.Count > 1:
                     // 荧光笔半透明：叠加当前色的 35% alpha（Mac 的 AnnotationColor.Highlighter 同式）。
                     AppendOperation(AnnotationOperation.CreateHighlighter(new AnnotationStrokeOperation(
                         NewId(), _dragStroke.ToArray(),
-                        new AnnotationColor(_color.Red, _color.Green, _color.Blue, 0.35),
-                        Math.Max(12, _lineWidth * 2.5), Dashed: false)));
+                        new AnnotationColor(_session.Color.Red, _session.Color.Green, _session.Color.Blue, 0.35),
+                        Math.Max(12, _session.LineWidth * 2.5), Dashed: false)));
                     break;
 
                 case EditorTool.Mosaic when !tiny:
@@ -514,7 +337,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
             var start = _dragStart.Value;
             var end = _dragCurrent.Value;
-            using var pen = new Drawing.Pen(Drawing.Color.FromArgb((int)(_color.Red * 255), (int)(_color.Green * 255), (int)(_color.Blue * 255)), (float)_lineWidth);
+            using var pen = new Drawing.Pen(Drawing.Color.FromArgb((int)(_session.Color.Red * 255), (int)(_session.Color.Green * 255), (int)(_session.Color.Blue * 255)), (float)_session.LineWidth);
 
             var rect = new Drawing.Rectangle(
                 (int)Math.Min(start.X, end.X), (int)Math.Min(start.Y, end.Y),
@@ -547,8 +370,8 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 case EditorTool.Pen or EditorTool.Highlighter
                     when _dragStroke.Count > 1:
                     pen.Width = _tool == EditorTool.Highlighter
-                        ? (float)Math.Max(12, _lineWidth * 2)
-                        : (float)_lineWidth;
+                        ? (float)Math.Max(12, _session.LineWidth * 2)
+                        : (float)_session.LineWidth;
                     pen.StartCap = pen.EndCap = Drawing.Drawing2D.LineCap.Round;
                     e.Graphics.DrawLines(pen, _dragStroke
                         .Select(p => new Drawing.PointF((float)p.X, (float)p.Y))
@@ -718,8 +541,8 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             _displayImage = newImage;
             _canvas.Image = newImage;
             old?.Dispose();
-            _undoButton.Enabled = _session.CanUndo;
-            _redoButton.Enabled = _session.CanRedo;
+            CenterCanvas();
+            _tools.Invalidate();
             _canvas.Invalidate();
         }
 

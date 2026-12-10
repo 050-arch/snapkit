@@ -11,10 +11,18 @@ public enum ToolbarIcon
     Ellipse,
     Arrow,
     Pen,
+    Highlighter,
     Mosaic,
+    MosaicBox,
+    Blur,
     Text,
+    Number,
+    Magnify,
+    Eraser,
+    Crop,
     Emoji,
     Undo,
+    Redo,
     Translate,
     ExtractText,
     AiVision,
@@ -283,6 +291,25 @@ internal static class ToolbarPainter
         AnnotationTool? activeTool = null,
         bool canUndo = false)
     {
+        DrawButtons(g, layout, items, hover,
+            item => item.Tool is { } tool && tool == activeTool,
+            item => item.Action != ToolbarItem.UndoAction || canUndo);
+
+        if (hover >= 0 && hover < items.Count)
+        {
+            DrawTooltip(g, layout, layout.Buttons[hover], items[hover].Tooltip, screenWidth);
+        }
+    }
+
+    /// <summary>底板和一排图标按钮，不带提示文字。</summary>
+    public static void DrawButtons(
+        Graphics g,
+        ToolbarLayout layout,
+        IReadOnlyList<ToolbarItem> items,
+        int hover,
+        Func<ToolbarItem, bool> isPressed,
+        Func<ToolbarItem, bool> isEnabled)
+    {
         var b = layout.Bounds;
         using (var path = RoundedRect(new RectangleF(b.Left, b.Top, b.Width, b.Height), 6))
         using (var fill = new SolidBrush(Background))
@@ -304,8 +331,8 @@ internal static class ToolbarPainter
         {
             var r = layout.Buttons[i];
             var item = items[i];
-            var enabled = item.Action != ToolbarItem.UndoAction || canUndo;
-            var pressed = item.Tool is { } tool && tool == activeTool;
+            var enabled = isEnabled(item);
+            var pressed = isPressed(item);
 
             if (pressed || (i == hover && enabled))
             {
@@ -317,11 +344,6 @@ internal static class ToolbarPainter
             // 图标在 20×20 的格子里绘制，居中于按钮。
             var box = new RectangleF(r.Left + (r.Width - 20) / 2f, r.Top + (r.Height - 20) / 2f, 20, 20);
             DrawIcon(g, item.Icon, box, enabled ? null : Disabled);
-        }
-
-        if (hover >= 0 && hover < items.Count)
-        {
-            DrawTooltip(g, layout, layout.Buttons[hover], items[hover].Tooltip, screenWidth);
         }
     }
 
@@ -712,6 +734,69 @@ internal static class ToolbarPainter
                 // 逆时针弯箭头
                 g.DrawArc(pen, x + 4, y + 5, 12, 11, 200, 250);
                 g.DrawLines(pen, new[] { P(3.5f, 5), P(4.8f, 9.5f), P(9, 8) });
+                break;
+
+            case ToolbarIcon.Redo:
+                // 撤销的镜像
+                g.DrawArc(pen, x + 4, y + 5, 12, 11, 90, 250);
+                g.DrawLines(pen, new[] { P(16.5f, 5), P(15.2f, 9.5f), P(11, 8) });
+                break;
+
+            case ToolbarIcon.Highlighter:
+                // 粗头笔 + 底下一道
+                g.DrawPolygon(pen, new[] { P(12.5f, 2.5f), P(16.5f, 6.5f), P(10.5f, 12.5f), P(6.5f, 12.5f), P(6.5f, 8.5f) });
+                using (var wide = new Pen(color, 2.6f))
+                {
+                    g.DrawLine(wide, P(3, 16.5f), P(17, 16.5f));
+                }
+
+                break;
+
+            case ToolbarIcon.MosaicBox:
+                // 虚线框 + 里面的格子
+                using (var dashed = new Pen(color, 1.4f) { DashPattern = new[] { 2.2f, 1.6f } })
+                {
+                    g.DrawRectangle(dashed, x + 2.5f, y + 2.5f, 15, 15);
+                }
+
+                g.FillRectangle(brush, x + 6, y + 6, 4, 4);
+                g.FillRectangle(brush, x + 10, y + 10, 4, 4);
+                break;
+
+            case ToolbarIcon.Blur:
+                // 水滴
+                using (var drop = new GraphicsPath())
+                {
+                    drop.AddBezier(P(10, 2.5f), P(11.5f, 5.5f), P(15.5f, 8.5f), P(15.5f, 12));
+                    drop.AddArc(x + 4.5f, y + 6.5f, 11, 11, 0, 180);
+                    drop.AddBezier(P(4.5f, 12), P(4.5f, 8.5f), P(8.5f, 5.5f), P(10, 2.5f));
+                    g.DrawPath(pen, drop);
+                }
+
+                break;
+
+            case ToolbarIcon.Number:
+                g.DrawEllipse(pen, x + 2.5f, y + 2.5f, 15, 15);
+                g.DrawLines(pen, new[] { P(8.3f, 7.8f), P(10.4f, 6.2f), P(10.4f, 13.8f) });
+                break;
+
+            case ToolbarIcon.Magnify:
+                g.DrawEllipse(pen, x + 3, y + 3, 10.5f, 10.5f);
+                g.DrawLine(pen, P(12, 12), P(17, 17));
+                g.DrawLine(pen, P(6, 8.2f), P(10.5f, 8.2f));
+                g.DrawLine(pen, P(8.25f, 6), P(8.25f, 10.5f));
+                break;
+
+            case ToolbarIcon.Eraser:
+                // 斜放的橡皮 + 底线
+                g.DrawPolygon(pen, new[] { P(11.5f, 3), P(16.5f, 8), P(9, 15.5f), P(6, 15.5f), P(3, 12.5f), P(3, 11.5f) });
+                g.DrawLine(pen, P(7, 7.5f), P(12, 12.5f));
+                g.DrawLine(pen, P(6, 16.8f), P(16.5f, 16.8f));
+                break;
+
+            case ToolbarIcon.Crop:
+                g.DrawLines(pen, new[] { P(5.5f, 2), P(5.5f, 14.5f), P(18, 14.5f) });
+                g.DrawLines(pen, new[] { P(2, 5.5f), P(14.5f, 5.5f), P(14.5f, 18) });
                 break;
 
             case ToolbarIcon.Pen:

@@ -44,18 +44,21 @@ public sealed class AnnotationSession
         "😀", "😂", "😍", "😭", "👍", "❤️", "✅", "❌",
     };
 
-    /// <summary>三档粗细（小/中/大）。</summary>
-    public const int SizeLevels = 3;
 
-    private static readonly double[] LineWidths = { 2, 4, 6 };
+    private static readonly double[] LineWidths = { 2, 4, 6, 10, 16 };
     private static readonly double[] MosaicWidths = { 12, 20, 32, 56, 90, 140, 200 };
     private static readonly double[] StickerSizes = { 32, 48, 72 };
 
     /// <summary>马赛克四档力度：一格多大（像素），越大越看不清。</summary>
     public static readonly IReadOnlyList<double> MosaicBlocks = new double[] { 10, 20, 36, 64 };
 
-    /// <summary>这个工具有几档粗细；马赛克多几档更粗的。</summary>
-    public static int SizeCount(AnnotationTool? tool) => tool == AnnotationTool.Mosaic ? MosaicWidths.Length : SizeLevels;
+    /// <summary>这个工具有几档粗细。</summary>
+    public static int SizeCount(AnnotationTool? tool) => tool switch
+    {
+        AnnotationTool.Mosaic => MosaicWidths.Length,
+        AnnotationTool.Emoji => StickerSizes.Length,
+        _ => LineWidths.Length,
+    };
 
     private int _sizeLevel = 1;
     private int _mosaicSizeLevel = 1;
@@ -84,7 +87,7 @@ public sealed class AnnotationSession
 
     public int SizeLevel
     {
-        get => ActiveTool == AnnotationTool.Mosaic ? _mosaicSizeLevel : _sizeLevel;
+        get => ActiveTool == AnnotationTool.Mosaic ? _mosaicSizeLevel : Math.Min(_sizeLevel, SizeCount(ActiveTool) - 1);
         private set
         {
             if (ActiveTool == AnnotationTool.Mosaic)

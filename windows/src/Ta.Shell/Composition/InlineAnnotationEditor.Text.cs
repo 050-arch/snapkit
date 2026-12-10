@@ -15,9 +15,6 @@ public sealed partial class InlineAnnotationEditor
     /// </summary>
     internal sealed partial class EditorForm
     {
-        private const int SecondRow = 38;
-        private const int ToolbarHeight = 80;
-
         private readonly WinForms.Timer _caretTimer = new() { Interval = TextView.CaretBlinkMs };
         private readonly WinForms.ToolTip _tip = new() { ShowAlways = true };
         private Surface _bar = null!;
@@ -49,7 +46,6 @@ public sealed partial class InlineAnnotationEditor
             }
 
             _bar = new Surface { BackColor = _toolbar.BackColor, Visible = false };
-            LayOutBar(AnnotationTool.Text, sizes: true);
             _bar.Paint += (_, e) =>
             {
                 e.Graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -123,62 +119,6 @@ public sealed partial class InlineAnnotationEditor
             }
 
             base.WndProc(ref m);
-        }
-
-        private void OnToolSelected()
-        {
-            var isText = _tool == EditorTool.Text;
-            var isMosaic = _tool is EditorTool.Mosaic or EditorTool.MosaicBrush;
-            AnnotationTool? wanted = isText ? AnnotationTool.Text : isMosaic ? AnnotationTool.Mosaic : null;
-            FinishText();
-            CloseMenu();
-            if (_session.ActiveTool != wanted && (wanted ?? _session.ActiveTool) is { } toggled)
-            {
-                _session.ToggleTool(toggled);
-            }
-
-            if (wanted is { } tool)
-            {
-                // 拉方框打码没有粗细可选。
-                LayOutBar(tool, sizes: _tool != EditorTool.Mosaic);
-            }
-
-            _session.Select(null);
-            _bar.Visible = wanted is not null;
-            foreach (var button in _colorButtons.Concat(_widthButtons))
-            {
-                button.Visible = wanted is null;
-            }
-
-            _canvas.Cursor = isText ? WinForms.Cursors.IBeam : WinForms.Cursors.Default;
-            _canvas.Invalidate();
-        }
-
-        /// <summary>第二行放哪个工具的选项：写字的，或马赛克的粗细和力度。</summary>
-        private void LayOutBar(AnnotationTool tool, bool sizes)
-        {
-            const int left = 8 + OptionsBarLayout.Padding;
-            var colors = tool == AnnotationTool.Mosaic ? AnnotationSession.MosaicBlocks.Count : AnnotationSession.Palette.Count;
-            _barLayout = OptionsBarLayout.Compute(
-                new ToolbarLayout(new PixelRect(0, 0, 2000, SecondRow - OptionsBarLayout.Margin), [], [], IsAbove: false),
-                new PixelRect(left, 0, left, 0), colors, 2000, 2000, tool);
-
-            if (!sizes)
-            {
-                var gone = _barLayout.Colors[0].Left - left;
-                PixelRect Shift(PixelRect x) => new(x.Left - gone, x.Top, x.Right - gone, x.Bottom);
-                var old = _barLayout.Bounds;
-                _barLayout = _barLayout with
-                {
-                    Bounds = new PixelRect(old.Left, old.Top, old.Right - gone, old.Bottom),
-                    Sizes = [],
-                    Colors = _barLayout.Colors.Select(Shift).ToList(),
-                };
-            }
-
-            var b = _barLayout.Bounds;
-            _bar.Bounds = new Drawing.Rectangle(b.Left, b.Top, b.Width + 1, b.Height + 1);
-            _bar.Invalidate();
         }
 
         // ── 第二行的选项 ───────────────────────────────────────────────────

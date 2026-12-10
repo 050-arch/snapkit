@@ -113,6 +113,24 @@ public sealed class PaddleOcrRealModelTests : IDisposable
         Assert.Contains("2. 双击 snapkit.exe，按 Alt+A 截图", document.MarkdownText);
     }
 
+    [Fact]
+    public async Task 识别完把内存还回去()
+    {
+        // 开着内存池时，识别完还多占着几百 MB，直到退出都不还。
+        var screen = new Ta.Core.Imaging.RgbaBitmap(1920, 1080);
+        screen.Fill(255, 255, 255);
+        var before = PrivateMegabytes();
+        await _engine.RecognizeAsync(screen, new OCRRecognizeOptions(), CancellationToken.None);
+
+        Assert.InRange(PrivateMegabytes() - before, long.MinValue, 300);
+    }
+
+    private static long PrivateMegabytes()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        return process.PrivateMemorySize64 >> 20;
+    }
+
     private static string Strip(string line) =>
         line.Replace(" ", string.Empty).Replace("•", "·");
 }

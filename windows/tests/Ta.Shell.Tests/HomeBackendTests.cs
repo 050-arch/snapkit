@@ -23,6 +23,7 @@ public sealed class HomeBackendTests : IDisposable
     private readonly AiProviderProfileStore _models =
         new(new Ta.Settings.Core.InMemorySettingsStore(), new SettingsFakes.InMemorySecretStore());
 
+    private readonly SettingsFakes.InMemorySecretStore _secrets = new();
     private string? _connectionFailure;
     private int _recognized;
 
@@ -71,6 +72,7 @@ public sealed class HomeBackendTests : IDisposable
             }),
             HotKeys = _hotKeys,
             Models = Models(),
+            Reader = new HomeReader(_settings, _secrets),
             Capture = _captures.Add,
             SettingsChanged = () => { },
             OpenAdvancedSettings = () => { },
@@ -378,5 +380,62 @@ public sealed class HomeBackendTests : IDisposable
         await Call("deleteModel", new { id = second });
         Assert.Equal(first, _models.LoadState().ActiveProfileId);
         Assert.False(_models.HasApiKey(second));
+    }
+
+    [Fact]
+    public async Task 翻译设置_改了就存下来()
+    {
+        await Call("set", new { key = SettingKeys.TranslationTargetLanguage, value = "日文" });
+        await Call("set", new { key = SettingKeys.TranslationDefaultMode, value = "bilingualImage" });
+        var settings = (await Call("set", new { key = SettingKeys.RecognitionRoute, value = "smart" })).GetProperty("settings");
+
+        Assert.Equal("日文", settings.GetProperty("translationTargetLanguage").GetString());
+        Assert.Equal("bilingualImage", settings.GetProperty("translationDefaultMode").GetString());
+        Assert.Equal("smart", settings.GetProperty("recognitionRoute").GetString());
+        var loaded = CaptureSettings.Load(_settings);
+        Assert.Equal("Bilingual", loaded.TranslationDefaultMode.ToString());
+    }
+
+    [Fact]
+    public async Task 换成联网认字_后台不再动图片_换回来重新认()
+    {
+        var path = Add(CaptureFolders.History, "a.png");
+        await Call("text", new { id = path });
+
+        var state = await Call("saveReader", new { engine = "oxr", url = "https://example.com/api", key = "oxr-secret" });
+        Assert.Equal("oxr", state.GetProperty("reader").GetProperty("engine").GetString());
+        Assert.DoesNotContain("oxr-secret", state.GetRawText());
+        Assert.Empty(_home.WithoutText());
+        await _home.HandleTextAsync(path);
+        Assert.Equal(1, _recognized);
+
+        await Call("saveReader", new { engine = "local" });
+        Assert.Equal(new[] { path }, _home.WithoutText());
+    }
+
+    [Fact]
+    public async Task 联网认字_地址不对不换_换地址旧Key就删掉()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Call("saveReader", new { engine = "oxr", url = "" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Call("saveReader", new { engine = "deepSeekOCR2", url = "http://example.com" }));
+        Assert.Equal("local", (await Call("state")).GetProperty("reader").GetProperty("engine").GetString());
+
+        await Call("saveReader", new { engine = "oxr", url = "https://one.example/api", key = "k" });
+        await Call("saveReader", new { engine = "oxr", url = "https://one.example/api" });
+        Assert.Equal("k", _secrets.Read("snapkit.oxr"));
+        await Call("saveReader", new { engine = "oxr", url = "https://two.example/api" });
+        Assert.False(_secrets.Contains("snapkit.oxr"));
+    }
+
+    [Fact]
+    public async Task 断行设置变了_以前认的字作废()
+    {
+        var path = Add(CaptureFolders.History, "a.png");
+        await Call("text", new { id = path });
+        await Call("set", new { key = SettingKeys.MergeWrappedLines, value = "true" });
+
+        await Call("text", new { id = path });
+
+        Assert.Equal(2, _recognized);
     }
 }

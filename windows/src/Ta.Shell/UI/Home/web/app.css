@@ -126,7 +126,7 @@ h1{margin:0;font-size:48px;line-height:1.2;font-weight:800;letter-spacing:-.01em
 .sw[aria-checked=true]{background:var(--blue)}
 .sw[aria-checked=true]::after{transform:translateX(22px)}
 
-#toast{position:fixed;left:50%;top:92px;z-index:9;transform:translate(-50%,-14px);max-width:80vw;padding:11px 22px;border-radius:22px;background:var(--ink);color:#fff;opacity:0;pointer-events:none;transition:.18s}
+#toast{position:fixed;left:50%;top:18px;z-index:9;transform:translate(-50%,-14px);max-width:80vw;padding:11px 22px;border-radius:22px;background:var(--ink);color:#fff;opacity:0;pointer-events:none;transition:.18s}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:#B3261E}
 dialog{max-width:440px;padding:30px 32px;border:0;border-radius:18px;color:var(--ink);box-shadow:0 30px 90px rgba(20,30,45,.35)}

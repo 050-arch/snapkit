@@ -791,6 +791,9 @@ public static class AnnotationGeometry
             case AnnotationOperationType.Highlighter:
                 return DistanceToPolyline(op.Stroke!.Points, x, y) <= op.Stroke.LineWidth / 2 + tolerance;
 
+            case AnnotationOperationType.Crop:
+                return false;
+
             case AnnotationOperationType.Mosaic when op.Mosaic!.Points is { } points:
                 return DistanceToPolyline(points, x, y) <= op.Mosaic.LineWidth / 2 + tolerance;
 

@@ -171,7 +171,8 @@ public sealed class HomeBackend
             items = CaptureHistory.Latest(MaximumItems).Select(item => new
             {
                 id = item.Path,
-                kind = item.Kind == RecentCaptureKind.Recording ? "video" : "image",
+                kind = item.Kind != RecentCaptureKind.Recording ? "image"
+                    : Path.GetExtension(item.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase) ? "gif" : "video",
                 url = UrlOf(item),
                 when = FormatWhen(item.Time, now),
                 size = FormatSize(item.Bytes),

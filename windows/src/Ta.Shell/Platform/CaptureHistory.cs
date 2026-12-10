@@ -96,7 +96,7 @@ public sealed class CaptureHistory
         System.IO.Path.GetExtension(fileName).ToLowerInvariant() switch
         {
             ".png" or ".jpg" or ".jpeg" => RecentCaptureKind.Screenshot,
-            ".mp4" => RecentCaptureKind.Recording,
+            ".mp4" or ".gif" => RecentCaptureKind.Recording,
             _ => null,
         };
 

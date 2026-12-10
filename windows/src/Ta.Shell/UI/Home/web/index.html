@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://shots.snapkit; media-src https://videos.snapkit; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://shots.snapkit https://videos.snapkit; media-src https://videos.snapkit; style-src 'self' 'unsafe-inline'">
 <title>snapkit</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -24,6 +24,7 @@
       <button role="menuitem" data-capture="fullscreen"><svg class="i"><use href="#i-screen"/></svg>截全屏</button>
       <button role="menuitem" data-capture="long"><svg class="i"><use href="#i-long"/></svg>长截图</button>
       <button role="menuitem" data-capture="record"><svg class="i"><use href="#i-rec"/></svg>录屏</button>
+      <button role="menuitem" data-capture="gif"><svg class="i"><use href="#i-gif"/></svg>动图</button>
     </div>
   </div>
 </header>
@@ -47,6 +48,7 @@
   <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16v4M17 18h4"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-gif" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM8 6v12M16 6v12M4 10h4M4 14h4M16 10h4M16 14h4"/></symbol>
   <symbol id="i-rect" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/></symbol>
   <symbol id="i-oval" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></symbol>

@@ -479,7 +479,7 @@ public sealed record ScreenRecordingOutcome
     public bool WasCancelled { get; }
     public string? FailureMessage { get; }
 
-    /// <summary>保存好的 MP4 路径。</summary>
+    /// <summary>保存好的 MP4 或 GIF 路径。</summary>
     public string? Path { get; }
 
     public TimeSpan Duration { get; }
@@ -498,8 +498,10 @@ public interface IScreenRecordingSession
     /// <summary>结束并保存当前录屏。</summary>
     void RequestFinish();
 
+    /// <param name="gif">录成动图（没有声音），而不是视频。</param>
     Task<ScreenRecordingOutcome> RunAsync(
         CaptureSelection selection,
+        bool gif = false,
         CancellationToken cancellationToken = default);
 }
 

@@ -101,6 +101,9 @@ public enum CaptureQuickAction
     /// 不经 CaptureActionRouter，也不记为“上次动作”。
     /// </summary>
     Record,
+
+    /// <summary>把当前选区录成动图，其余同 <see cref="Record"/>。</summary>
+    RecordGif,
 }
 
 public static class CaptureQuickActionExtensions
@@ -119,6 +122,7 @@ public static class CaptureQuickActionExtensions
         CaptureQuickAction.LongCapture => "longCapture",
         CaptureQuickAction.QuickSave => "quickSave",
         CaptureQuickAction.Record => "record",
+        CaptureQuickAction.RecordGif => "recordGif",
         _ => action.ToString(),
     };
 

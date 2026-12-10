@@ -665,11 +665,15 @@ public sealed class FakeScreenRecordingSession : IScreenRecordingSession
         _finish?.TrySetResult();
     }
 
+    public bool LastWasGif { get; private set; }
+
     public async Task<ScreenRecordingOutcome> RunAsync(
         CaptureSelection selection,
+        bool gif = false,
         CancellationToken cancellationToken = default)
     {
         Calls.Add(selection);
+        LastWasGif = gif;
         if (HoldUntilFinished)
         {
             _finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

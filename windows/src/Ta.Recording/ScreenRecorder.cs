@@ -6,8 +6,10 @@ namespace Ta.Recording;
 /// <summary>录屏参数。</summary>
 public sealed record RecordingOptions
 {
-    /// <summary>输出 MP4 路径。</summary>
+    /// <summary>输出到哪：.mp4 是视频，.gif 是动图（没有声音）。</summary>
     public required string OutputPath { get; init; }
+
+    internal bool IsGif => Path.GetExtension(OutputPath).Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>帧率。30 对教程、演示足够，文件也小。</summary>
     public int FrameRate { get; init; } = 30;
@@ -132,7 +134,7 @@ public sealed class ScreenRecorder
     {
         var previousDpi = ScreenRegionGrabber.EnterPerMonitorAware();
         timeBeginPeriod(1);
-        Mp4FrameWriter? writer = null;
+        IFrameWriter? writer = null;
         ScreenRegionGrabber? grabber = null;
         AudioCapture? system = null;
         AudioCapture? microphone = null;
@@ -174,7 +176,7 @@ public sealed class ScreenRecorder
             var sources = new[] { system, microphone }.OfType<AudioCapture>().ToArray();
             grabber = new ScreenRegionGrabber(Region);
             writer = CreateWriter(sources.FirstOrDefault()?.SampleRate ?? 0);
-            if (sources.Length > 0 && writer.AudioSampleRate == 0)
+            if (sources.Length > 0 && writer is not Mp4FrameWriter { AudioSampleRate: > 0 })
             {
                 // 带音轨的编码器起不来：退回只录画面，不让整个录屏失败。
                 foreach (var source in sources)
@@ -198,7 +200,7 @@ public sealed class ScreenRecorder
 
             if (sources.Length > 0)
             {
-                var activeWriter = writer;
+                var activeWriter = (Mp4FrameWriter)writer;
                 audioThread = new Thread(() => AudioLoop(sources, activeWriter)) { IsBackground = true, Name = "snapkit 录屏声音" };
                 audioThread.Start();
             }
@@ -246,8 +248,13 @@ public sealed class ScreenRecorder
         }
     }
 
-    private Mp4FrameWriter CreateWriter(int audioSampleRate)
+    private IFrameWriter CreateWriter(int audioSampleRate)
     {
+        if (_options.IsGif)
+        {
+            return new GifFrameWriter(_options.OutputPath, Region.Width, Region.Height);
+        }
+
         if (audioSampleRate > 0)
         {
             try
@@ -326,7 +333,7 @@ public sealed class ScreenRecorder
         }
     }
 
-    private void CaptureLoop(ScreenRegionGrabber grabber, Mp4FrameWriter writer)
+    private void CaptureLoop(ScreenRegionGrabber grabber, IFrameWriter writer)
     {
         var interval = TimeSpan.FromSeconds(1.0 / _options.FrameRate);
         var nextDue = TimeSpan.Zero;

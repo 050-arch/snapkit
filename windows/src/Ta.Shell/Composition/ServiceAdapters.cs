@@ -230,15 +230,22 @@ public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
     /// <inheritdoc />
     public async Task<ScreenRecordingOutcome> RunAsync(
         CaptureSelection selection,
+        bool gif = false,
         CancellationToken cancellationToken = default)
     {
+        var name = Path.GetFileName(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now));
+        if (gif)
+        {
+            name = Path.ChangeExtension(name.Replace("录屏", "动图"), ".gif");
+        }
+
         var options = new Ta.Recording.RecordingOptions
         {
             OutputPath = UniquePath(Path.Combine(
-                CaptureFolders.Recordings,
-                Path.GetFileName(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)))),
-            CaptureSystemAudio = _settings.ReadBool(Orchestration.SettingKeys.RecordSystemAudio, true),
-            CaptureMicrophone = _settings.ReadBool(Orchestration.SettingKeys.RecordMicrophone, false),
+                CaptureFolders.Recordings, name)),
+            FrameRate = gif ? 12 : 30,
+            CaptureSystemAudio = !gif && _settings.ReadBool(Orchestration.SettingKeys.RecordSystemAudio, true),
+            CaptureMicrophone = !gif && _settings.ReadBool(Orchestration.SettingKeys.RecordMicrophone, false),
         };
         Program.Log($"[record] 开始录屏 {selection.GlobalRect} → {options.OutputPath} "
                     + $"电脑声音={options.CaptureSystemAudio} 麦克风={options.CaptureMicrophone}");
@@ -327,7 +334,8 @@ internal static class NativeSaveFileDialog
             var ofn = new OPENFILENAME
             {
                 lStructSize = StructSize,
-                hwndOwner = IntPtr.Zero,
+                // 从标注窗口里保存时归它所有：不会被挡住，也点不到后面。
+                hwndOwner = System.Windows.Forms.Form.ActiveForm?.Handle ?? IntPtr.Zero,
                 lpstrFilter = "PNG 图片 (*.png)\0*.png\0JPEG 图片 (*.jpg)\0*.jpg\0\0",
                 nFilterIndex = 1,
                 lpstrFile = filePtr,

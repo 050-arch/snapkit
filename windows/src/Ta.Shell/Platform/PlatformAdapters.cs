@@ -58,6 +58,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         new(ToolbarIcon.FullScreen, "截全屏（直接复制整个屏幕）", (int)CaptureQuickAction.CopyImage, WholeScreen: true),
         new(ToolbarIcon.LongCapture, "长截图（往下滚，拼成一张）", (int)CaptureQuickAction.LongCapture),
         new(ToolbarIcon.Record, "录屏（再按一次截图快捷键可结束）", (int)CaptureQuickAction.Record),
+        new(ToolbarIcon.Gif, "动图（录成 GIF，再按一次截图快捷键可结束）", (int)CaptureQuickAction.RecordGif),
         new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
 
         new(ToolbarIcon.Undo, "撤销（Ctrl+Z）", ToolbarItem.UndoAction, StartsGroup: true),

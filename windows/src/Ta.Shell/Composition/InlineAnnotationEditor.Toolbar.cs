@@ -38,6 +38,7 @@ public sealed partial class InlineAnnotationEditor
             new(ToolbarIcon.MosaicBox, "打码框（拉一个框打码）", (int)EditorTool.Mosaic),
             new(ToolbarIcon.Blur, "模糊", (int)EditorTool.Blur),
             new(ToolbarIcon.Text, "文字", (int)EditorTool.Text),
+            new(ToolbarIcon.Emoji, "表情", (int)EditorTool.Emoji),
             new(ToolbarIcon.Number, "编号", (int)EditorTool.Number),
             new(ToolbarIcon.Magnify, "放大镜", (int)EditorTool.Magnify),
 
@@ -155,6 +156,7 @@ public sealed partial class InlineAnnotationEditor
                 EditorTool.Arrow => AnnotationTool.Arrow,
                 EditorTool.Pen or EditorTool.Highlighter or EditorTool.Number => AnnotationTool.Pen,
                 EditorTool.Text => AnnotationTool.Text,
+                EditorTool.Emoji => AnnotationTool.Emoji,
                 EditorTool.Mosaic or EditorTool.MosaicBrush => AnnotationTool.Mosaic,
                 _ => null,
             };
@@ -194,7 +196,12 @@ public sealed partial class InlineAnnotationEditor
             var button = Array.FindIndex(Items, item => item.Action == (int)_tool);
             _barLayout = OptionsBarLayout.Compute(
                 ToolsLayout with { Bounds = Place(ToolsLayout.Bounds) }, Place(ToolsLayout.Buttons[button]),
-                tool == AnnotationTool.Mosaic ? AnnotationSession.MosaicBlocks.Count : AnnotationSession.Palette.Count,
+                tool switch
+                {
+                    AnnotationTool.Mosaic => AnnotationSession.MosaicBlocks.Count,
+                    AnnotationTool.Emoji => AnnotationSession.EmojiPalette.Count,
+                    _ => AnnotationSession.Palette.Count,
+                },
                 width, 9999, tool);
 
             // 拉方框打码没有粗细可选。

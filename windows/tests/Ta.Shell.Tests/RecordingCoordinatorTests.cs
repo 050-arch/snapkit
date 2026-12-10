@@ -46,6 +46,22 @@ public sealed class RecordingCoordinatorTests
     }
 
     [Fact]
+    public async Task 工具栏动图_录成动图并复制()
+    {
+        _recording.NextOutcome = ScreenRecordingOutcome.Completed(
+            @"C:\Videos\snapkit\demo.gif", TimeSpan.FromSeconds(4), 640, 360);
+        _overlay.EnqueueSelection(new RectD(100, 200, 640, 360), CaptureQuickAction.RecordGif);
+
+        var outcome = await _coordinator.StartAsync(CaptureMode.Interactive);
+
+        Assert.Equal(CaptureOutcomeKind.Completed, outcome.Kind);
+        Assert.True(_recording.LastWasGif);
+        Assert.Equal(@"C:\Videos\snapkit\demo.gif", _clipboard.Writes[^1].Text);
+        Assert.Equal("动图已保存", _resultBar.Shown[^1].State.Title);
+        Assert.DoesNotContain("声音", _resultBar.Shown[^1].State.Detail);
+    }
+
+    [Fact]
     public async Task 工具栏录屏_录选区并把视频文件复制到剪贴板()
     {
         _overlay.EnqueueSelection(new RectD(100, 200, 640, 360), CaptureQuickAction.Record);

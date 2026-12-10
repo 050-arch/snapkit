@@ -134,7 +134,7 @@ public sealed partial class InlineAnnotationEditor
             }
 
             _tip.SetToolTip(_bar, part is { } p ? ToolbarPainter.TipOf(p)
-                : _tool != EditorTool.Text && color >= 0 ? ToolbarPainter.MosaicTips[color]
+                : _session.ActiveTool == AnnotationTool.Mosaic && color >= 0 ? ToolbarPainter.MosaicTips[color]
                 : null);
             (_hoverPart, _hoverColor, _hoverSize) = (part, color, size);
             _bar.Invalidate();
@@ -167,13 +167,17 @@ public sealed partial class InlineAnnotationEditor
                     _menuView.Invalidate();
                     break;
                 case null when _barLayout.HitColor(x, y) is >= 0 and var color:
-                    if (_tool == EditorTool.Text)
+                    switch (_session.ActiveTool)
                     {
-                        _session.SelectColor(color);
-                    }
-                    else
-                    {
-                        _session.SelectMosaicStrength(color);
+                        case AnnotationTool.Mosaic:
+                            _session.SelectMosaicStrength(color);
+                            break;
+                        case AnnotationTool.Emoji:
+                            _session.SelectEmoji(color);
+                            break;
+                        default:
+                            _session.SelectColor(color);
+                            break;
                     }
 
                     break;
@@ -245,8 +249,9 @@ public sealed partial class InlineAnnotationEditor
                 return;
             }
 
-            var (x, y) = TextView.StartAt(point.X, point.Y, _rendered!.Width, _rendered.Height, _session.FontSize);
-            _session.BeginText(x, y);
+            var shown = Kept;
+            var (x, y) = TextView.StartAt(point.X - shown.X, point.Y - shown.Y, shown.Width, shown.Height, _session.FontSize);
+            _session.BeginText(x + shown.X, y + shown.Y);
             OpenInput();
         }
 
@@ -307,12 +312,16 @@ public sealed partial class InlineAnnotationEditor
         // ── 写 ───────────────────────────────────────────────────────
 
         private TextView? ViewNow(bool withComposition = true) =>
-            TextView.Of(_input, _session.EditingText, _rendered?.Width ?? 0, withComposition);
+            TextView.Of(_input, _session.EditingText, Kept.Right, withComposition);
+
+        /// <summary>图上的位置在屏幕的哪里。</summary>
+        private Drawing.Point OnScreen(double x, double y) =>
+            _canvas.PointToScreen(new Drawing.Point((int)x - Kept.X, (int)y - Kept.Y));
 
         private void OpenInput()
         {
             var text = _session.EditingText!;
-            var at = _canvas.PointToScreen(new Drawing.Point((int)text.Origin.X, (int)text.Origin.Y));
+            var at = OnScreen(text.Origin.X, text.Origin.Y);
             _input = new TextInputBox(Handle, at.X, at.Y, (int)Math.Round(text.FontSize), text.Text);
             _input.Changed += OnTextChanged;
             _input.Done += () =>
@@ -342,7 +351,7 @@ public sealed partial class InlineAnnotationEditor
             _session.UpdateText(box.Text);
             _caretSince = Environment.TickCount64;
             var caret = ViewNow()!.Value.InputAt;
-            var at = _canvas.PointToScreen(new Drawing.Point((int)caret.X, (int)caret.Y));
+            var at = OnScreen(caret.X, caret.Y);
             box.PlaceCaretAt(at.X, at.Y);
             _canvas.Invalidate();
         }
@@ -424,23 +433,89 @@ public sealed partial class InlineAnnotationEditor
             }
         }
 
+        // ── 表情 ─────────────────────────────────────────────────────
+
+        private bool OnEmoji(AnnotationPoint point, out int index)
+        {
+            index = _session.HitTest(point.X, point.Y) ?? -1;
+            return index >= 0 && _session.Operations[index].Sticker is not null;
+        }
+
+        /// <summary>点在表情上是拖它，点别处是贴一个新的（贴完不松手也能接着拖）。</summary>
+        private void EmojiMouseDown(AnnotationPoint point)
+        {
+            _moveStart = point;
+            if (OnEmoji(point, out var hit))
+            {
+                _session.Select(hit);
+                _session.BeginMove();
+            }
+            else
+            {
+                _session.AddSticker(point.X, point.Y);
+                _session.BeginMove();
+            }
+
+            RenderToDisplay();
+        }
+
+        private void EmojiMouseMove(AnnotationPoint point)
+        {
+            if (_session.IsMoving)
+            {
+                _session.Move(point.X - _moveStart.X, point.Y - _moveStart.Y);
+                _canvas.Invalidate();
+            }
+            else
+            {
+                _canvas.Cursor = OnEmoji(point, out _) ? WinForms.Cursors.SizeAll : WinForms.Cursors.Cross;
+            }
+        }
+
+        private void EmojiMouseUp(AnnotationPoint point)
+        {
+            if (_session.IsMoving)
+            {
+                _session.EndMove(point.X - _moveStart.X, point.Y - _moveStart.Y);
+                RenderToDisplay();
+            }
+        }
+
+        private void PaintEmoji(Drawing.Graphics g)
+        {
+            if (_tool != EditorTool.Emoji || _session.Selected is not { Sticker: { } sticker } selected)
+            {
+                return;
+            }
+
+            var b = AnnotationGeometry.Bounds(selected);
+            var size = (int)Math.Round(sticker.Size);
+            if (_session.IsMoving && ToolbarPainter.EmojiImage(sticker.Emoji, size) is { } image)
+            {
+                g.DrawImage(image, (float)b.X, (float)b.Y, size, size);
+            }
+
+            using var pen = new Drawing.Pen(TextView.FrameColor, 1) { DashStyle = Drawing.Drawing2D.DashStyle.Dash };
+            g.DrawRectangle(pen, (float)b.X - 3, (float)b.Y - 3, (float)b.Width + 6, (float)b.Height + 6);
+        }
+
         // ── 马赛克预览 ───────────────────────────────────────────────
 
         private Drawing.Bitmap? _mosaicImage;
         private Drawing.TextureBrush? _mosaicBrush;
-        private (int Strength, AnnotationRect? Crop) _mosaicKey;
+        private int _mosaicKey;
 
         private double MosaicBlock => AnnotationSession.MosaicBlocks[_session.MosaicStrength];
 
-        /// <summary>整张图打好码当画笔的纹理，拖的时候看到的就是画完的样子。换力度、裁剪后重做。</summary>
+        /// <summary>整张图打好码当画笔的纹理，拖的时候看到的就是画完的样子。换力度后重做。</summary>
         private Drawing.TextureBrush MosaicBrush()
         {
-            var key = (_session.MosaicStrength, _cropRect);
+            var key = _session.MosaicStrength;
             if (_mosaicBrush is null || _mosaicKey != key)
             {
                 _mosaicBrush?.Dispose();
                 _mosaicImage?.Dispose();
-                _mosaicImage = ToBitmap(Renderer.Render(_source, _cropRect,
+                _mosaicImage = ToBitmap(Renderer.Render(_source, null,
                 [
                     AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation("preview", AnnotationMosaicMode.Rect,
                         new AnnotationRect(0, 0, _rendered!.Width, _rendered.Height), null, 0, MosaicBlock)),

@@ -97,7 +97,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         /// <summary>画好的标注、撤销重做，以及写字（与截图用同一套）。</summary>
         private readonly AnnotationSession _session = new();
 
-        private AnnotationRect? _cropRect;
         private int _numberNext = 1;
 
         private EditorTool _tool = EditorTool.Rectangle;
@@ -184,8 +183,9 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
         private AnnotationPoint ImagePointOf(WinForms.MouseEventArgs e)
         {
-            // PictureBox 跟着滚动条一起移动，鼠标位置本来就是图上的位置。
-            return new AnnotationPoint(e.X, e.Y);
+            // PictureBox 跟着滚动条一起移动，鼠标位置加上裁剪的起点就是原图上的位置。
+            var shown = Kept;
+            return new AnnotationPoint(e.X + shown.X, e.Y + shown.Y);
         }
 
         private void OnCanvasMouseDown(object? sender, WinForms.MouseEventArgs e)
@@ -209,6 +209,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 return;
             }
 
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseDown(point);
+                return;
+            }
+
             if (_tool == EditorTool.Number)
             {
                 AppendOperation(AnnotationOperation.CreateNumber(new AnnotationNumberOperation(
@@ -226,6 +232,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool == EditorTool.Text)
             {
                 TextMouseMove(ImagePointOf(e));
+                return;
+            }
+
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseMove(ImagePointOf(e));
                 return;
             }
 
@@ -250,6 +262,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool == EditorTool.Text && e.Button == WinForms.MouseButtons.Left)
             {
                 TextMouseUp(ImagePointOf(e));
+                return;
+            }
+
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseUp(ImagePointOf(e));
                 return;
             }
 
@@ -318,8 +336,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                     break;
 
                 case EditorTool.Crop when !tiny:
-                    _cropRect = rect;
-                    AppendOperation(null); // 裁剪改变显示尺寸，重渲染。
+                    Crop(rect);
                     break;
             }
 
@@ -329,7 +346,9 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
         private void OnCanvasPaint(object? sender, WinForms.PaintEventArgs e)
         {
+            e.Graphics.TranslateTransform(-Kept.X, -Kept.Y);
             PaintText(e.Graphics);
+            PaintEmoji(e.Graphics);
             if (_dragStart is null || _dragCurrent is null || _displayImage is null)
             {
                 return;
@@ -346,14 +365,16 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             switch (_tool)
             {
                 case EditorTool.Rectangle:
-                case EditorTool.Crop:
                     e.Graphics.DrawRectangle(pen, rect);
-                    if (_tool == EditorTool.Crop)
+                    break;
+                case EditorTool.Crop:
+                    using (var shade = new Drawing.SolidBrush(Drawing.Color.FromArgb(110, 0, 0, 0)))
+                    using (var region = new Drawing.Region(Kept))
+                    using (var edge = new Drawing.Pen(TextView.FrameColor, 1))
                     {
-                        using var shade = new Drawing.SolidBrush(Drawing.Color.FromArgb(90, 0, 0, 0));
-                        var region = new Drawing.Region(_canvas.ClientRectangle);
                         region.Exclude(rect);
                         e.Graphics.FillRegion(shade, region);
+                        e.Graphics.DrawRectangle(edge, rect);
                     }
 
                     break;
@@ -426,7 +447,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 _ when operation.Arrow is { } arrow => DistanceToSegment(point, arrow.Start, arrow.End) <= radius + arrow.LineWidth / 2,
                 _ when operation.Stroke is { } stroke => stroke.Points.Length > 0 &&
                     stroke.Points.Any(p => Distance(point, p) <= radius + stroke.LineWidth / 2),
-                _ when operation.Text is not null => InRect(AnnotationGeometry.Bounds(operation)),
+                _ when operation.Text is not null || operation.Sticker is not null => InRect(AnnotationGeometry.Bounds(operation)),
                 _ when operation.Number is { } number => Distance(point, number.Center) <= number.Diameter / 2 + radius,
                 _ when operation.Mosaic is not null => AnnotationGeometry.Hit(operation, point.X, point.Y, radius),
                 _ when operation.Blur is { } blur => InRect(blur.Rect),
@@ -528,15 +549,43 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
         // ── 渲染 ─────────────────────────────────────────────────────
 
-        private RgbaBitmap RenderCurrent() => Renderer.Render(_source, _cropRect, _session.Operations);
+        /// <summary>
+        /// 裁剪后留下的是原图的哪一块。裁剪也是一步操作（撤销重做都管得到），
+        /// 标注一律按原图的位置存，裁剪只是最后取哪一块，所以怎么裁标注都不会错位。
+        /// </summary>
+        private Drawing.Rectangle Kept => _session.Operations.LastOrDefault(op => op.Crop is not null)?.Crop is { } crop
+            ? new Drawing.Rectangle((int)crop.Rect.X, (int)crop.Rect.Y, (int)crop.Rect.Width, (int)crop.Rect.Height)
+            : new Drawing.Rectangle(0, 0, _source.Width, _source.Height);
+
+        private void Crop(AnnotationRect rect)
+        {
+            var kept = Drawing.Rectangle.Intersect(Kept, Drawing.Rectangle.FromLTRB(
+                (int)Math.Floor(rect.X), (int)Math.Floor(rect.Y),
+                (int)Math.Ceiling(rect.X + rect.Width), (int)Math.Ceiling(rect.Y + rect.Height)));
+            if (kept.Width > 0 && kept.Height > 0)
+            {
+                AppendOperation(AnnotationOperation.CreateCrop(new AnnotationCropOperation(
+                    new AnnotationRect(kept.X, kept.Y, kept.Width, kept.Height))));
+            }
+        }
+
+        private RgbaBitmap CropToShown(RgbaBitmap full)
+        {
+            var shown = Kept;
+            return shown.Width == full.Width && shown.Height == full.Height
+                ? full
+                : full.Crop(shown.X, shown.Y, shown.Width, shown.Height);
+        }
+
+        private RgbaBitmap RenderCurrent() => CropToShown(Renderer.Render(_source, null, _session.Operations));
 
         private void RenderToDisplay()
         {
             // 正在写、正在拖的那段文字不进底图，由 PaintText 单独画。
-            var rendered = Renderer.Render(_source, _cropRect,
+            var rendered = Renderer.Render(_source, null,
                 _session.Operations.Where((_, i) => i != LiveIndex).ToList());
             _rendered = rendered;
-            var newImage = ToBitmap(rendered);
+            var newImage = ToBitmap(CropToShown(rendered));
             var old = _displayImage;
             _displayImage = newImage;
             _canvas.Image = newImage;
@@ -575,6 +624,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         Pen,
         Highlighter,
         Text,
+        Emoji,
         Number,
         Mosaic,
         MosaicBrush,

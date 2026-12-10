@@ -60,4 +60,4 @@
 ## Not in this version
 
 - Choosing a specific microphone or playback device (the Windows defaults are used), and a volume balance between the two.
-- GIF export, region resizing while recording, and a countdown.
+- Region resizing while recording, and a countdown.

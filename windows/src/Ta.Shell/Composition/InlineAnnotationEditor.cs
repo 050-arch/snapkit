@@ -19,7 +19,7 @@ namespace Ta.Shell.Composition;
 /// 最终位图由 <see cref="Ta.Annotation.TaAgentAnnotationRenderer"/> 产出 ——
 /// 与 Agent 桥 <c>transform.image</c> 配方渲染是同一条像素管线（Mac 亦然）。
 ///
-/// 支持工具：矩形、椭圆、箭头、画笔、荧光笔、文字、编号、马赛克、马赛克笔、
+/// 支持工具：矩形、椭圆、箭头、画笔、荧光笔、文字、编号、马赛克、打码框、
 /// 模糊、放大镜、橡皮、裁剪。快捷键：Ctrl+Z 撤销、Ctrl+Y 重做、
 /// Enter 复制、Esc 关闭（返回 null 表示取消）。
 /// </summary>
@@ -125,7 +125,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         private AnnotationPoint? _dragStart;
         private AnnotationPoint? _dragCurrent;
         private List<AnnotationPoint> _dragStroke = new();
-        private readonly HashSet<(int, int)> _mosaicCells = new();
 
         private readonly WinForms.Panel _canvasPanel;
         private readonly WinForms.PictureBox _canvas;
@@ -160,7 +159,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             var clientWidth = Math.Min(image.Width, (int)(screen.Width * 0.85)) + chromeWidth;
             var clientHeight = Math.Min(image.Height, (int)(screen.Height * 0.80)) + chromeHeight;
             ClientSize = new Drawing.Size(clientWidth, clientHeight);
-            MinimumSize = new Drawing.Size(930, 460);
+            MinimumSize = new Drawing.Size(970, 460);
 
             // 工具条。
             _toolbar = new WinForms.Panel
@@ -175,8 +174,8 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 (EditorTool.Rectangle, "矩形"), (EditorTool.Ellipse, "椭圆"),
                 (EditorTool.Arrow, "箭头"), (EditorTool.Pen, "画笔"),
                 (EditorTool.Highlighter, "荧光笔"), (EditorTool.Text, "文字"),
-                (EditorTool.Number, "编号"), (EditorTool.Mosaic, "马赛克"),
-                (EditorTool.MosaicBrush, "涂抹"), (EditorTool.Blur, "模糊"),
+                (EditorTool.Number, "编号"), (EditorTool.MosaicBrush, "马赛克"),
+                (EditorTool.Mosaic, "打码框"), (EditorTool.Blur, "模糊"),
                 (EditorTool.Magnify, "放大镜"), (EditorTool.Eraser, "橡皮"),
                 (EditorTool.Crop, "裁剪"),
             };
@@ -321,8 +320,8 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                     "荧光笔" => tool == EditorTool.Highlighter,
                     "文字" => tool == EditorTool.Text,
                     "编号" => tool == EditorTool.Number,
-                    "马赛克" => tool == EditorTool.Mosaic,
-                    "涂抹" => tool == EditorTool.MosaicBrush,
+                    "马赛克" => tool == EditorTool.MosaicBrush,
+                    "打码框" => tool == EditorTool.Mosaic,
                     "模糊" => tool == EditorTool.Blur,
                     "放大镜" => tool == EditorTool.Magnify,
                     "橡皮" => tool == EditorTool.Eraser,
@@ -397,7 +396,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             _dragStart = point;
             _dragCurrent = point;
             _dragStroke = new List<AnnotationPoint> { point };
-            _mosaicCells.Clear();
         }
 
         private void OnCanvasMouseMove(object? sender, WinForms.MouseEventArgs e)
@@ -419,12 +417,6 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool is EditorTool.Pen or EditorTool.Highlighter or EditorTool.MosaicBrush)
             {
                 _dragStroke.Add(point);
-
-                if (_tool == EditorTool.MosaicBrush)
-                {
-                    var cell = 16;
-                    _mosaicCells.Add(((int)Math.Floor(point.X / cell), (int)Math.Floor(point.Y / cell)));
-                }
             }
 
             _canvas.Invalidate();
@@ -483,13 +475,13 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 
                 case EditorTool.Mosaic when !tiny:
                     AppendOperation(AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation(
-                        NewId(), AnnotationMosaicMode.Rect, rect, null, 0, Scale: 14)));
+                        NewId(), AnnotationMosaicMode.Rect, rect, null, 0, MosaicBlock)));
                     break;
 
                 case EditorTool.MosaicBrush when _dragStroke.Count > 0:
                     AppendOperation(AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation(
                         NewId(), AnnotationMosaicMode.Brush, null,
-                        _dragStroke.ToArray(), LineWidth: Math.Max(16, _lineWidth * 2), Scale: 14)));
+                        _dragStroke.ToArray(), _session.LineWidth, MosaicBlock)));
                     break;
 
                 case EditorTool.Blur when !tiny:
@@ -549,9 +541,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                     e.Graphics.DrawLine(pen, (int)start.X, (int)start.Y, (int)end.X, (int)end.Y);
                     DrawArrowHead(e.Graphics, pen, start, end);
                     break;
-                case EditorTool.Pen or EditorTool.Highlighter or EditorTool.MosaicBrush
+                case EditorTool.Mosaic or EditorTool.MosaicBrush:
+                    DrawMosaicDraft(e.Graphics, rect);
+                    break;
+                case EditorTool.Pen or EditorTool.Highlighter
                     when _dragStroke.Count > 1:
-                    pen.Width = _tool == EditorTool.Highlighter || _tool == EditorTool.MosaicBrush
+                    pen.Width = _tool == EditorTool.Highlighter
                         ? (float)Math.Max(12, _lineWidth * 2)
                         : (float)_lineWidth;
                     pen.StartCap = pen.EndCap = Drawing.Drawing2D.LineCap.Round;
@@ -610,6 +605,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                     stroke.Points.Any(p => Distance(point, p) <= radius + stroke.LineWidth / 2),
                 _ when operation.Text is not null => InRect(AnnotationGeometry.Bounds(operation)),
                 _ when operation.Number is { } number => Distance(point, number.Center) <= number.Diameter / 2 + radius,
+                _ when operation.Mosaic is not null => AnnotationGeometry.Hit(operation, point.X, point.Y, radius),
                 _ when operation.Blur is { } blur => InRect(blur.Rect),
                 _ when operation.Magnify is { } magnify => InRect(magnify.Rect),
                 _ => false,

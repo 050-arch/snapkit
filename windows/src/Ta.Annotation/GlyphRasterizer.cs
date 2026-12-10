@@ -41,8 +41,6 @@ internal static class GlyphRasterizer
 
     private const byte DefaultCharset = 1;
 
-    private const uint SpiGetNonClientMetrics = 0x0029;
-
     /// <summary>
     /// 中文回退链。GDI 的字体链接（font linking）通常已能自动回落，
     /// 这里是显式兜底：系统 UI 字体取不到该字形时依次尝试。
@@ -55,7 +53,7 @@ internal static class GlyphRasterizer
         "Microsoft JhengHei",
     ];
 
-    private static readonly Lazy<string> SystemUiFace = new(ResolveSystemUiFace);
+    private static readonly Lazy<string> SystemUiFace = new(() => Ta.Platform.Overlay.TextLayout.FaceName);
 
     /// <summary>字形轮廓：已摊平成折线的闭合轮廓 + 填充规则。</summary>
     public readonly record struct TextContour(PointD[] Points, FillRule Rule);
@@ -101,7 +99,9 @@ internal static class GlyphRasterizer
                 var (metrics, points) = glyph.Value;
 
                 // GDI 轮廓 Y 轴向上、原点在基线上的字形原点 → 翻转到画布坐标。
-                foreach (var contour in points)
+                // 一个字的几圈轮廓必须一起填：里圈和外圈方向相反，合起来才是镂空
+                // （分开填，“里”“o”的空心就被涂实了）。
+                foreach (var contour in Joined(points))
                 {
                     var converted = new PointD[contour.Length];
                     for (var i = 0; i < contour.Length; i++)
@@ -389,6 +389,28 @@ internal static class GlyphRasterizer
     // ── 换行与码元 ───────────────────────────────────────────────
 
     /// <summary>按换行切分。行距见 <see cref="LineSpacingFactor"/>。</summary>
+    /// <summary>
+    /// 把几圈轮廓接成一条：每圈画完都回到第一圈的起点。来回两条连线方向相反、正好抵消，不影响填充。
+    /// </summary>
+    private static IEnumerable<PointD[]> Joined(List<PointD[]> contours)
+    {
+        if (contours.Count < 2)
+        {
+            return contours;
+        }
+
+        var home = contours[0][0];
+        var path = new List<PointD>(contours[0]) { home };
+        foreach (var contour in contours.Skip(1))
+        {
+            path.AddRange(contour);
+            path.Add(contour[0]);
+            path.Add(home);
+        }
+
+        return [[.. path]];
+    }
+
     private static string[] SplitLines(string text) =>
         text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
@@ -493,29 +515,6 @@ internal static class GlyphRasterizer
             lfFaceName = face,
         };
 
-    private static string ResolveSystemUiFace()
-    {
-        try
-        {
-            var metrics = new NonClientMetricsW
-            {
-                cbSize = Marshal.SizeOf<NonClientMetricsW>(),
-            };
-
-            if (SystemParametersInfoW(SpiGetNonClientMetrics, (uint)metrics.cbSize, ref metrics, 0)
-                && !string.IsNullOrWhiteSpace(metrics.lfMessageFont.lfFaceName))
-            {
-                return metrics.lfMessageFont.lfFaceName;
-            }
-        }
-        catch
-        {
-            // 取不到就回落默认字体名。
-        }
-
-        return "Segoe UI";
-    }
-
     [DllImport("gdi32.dll", EntryPoint = "CreateCompatibleDC", SetLastError = true)]
     private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
 
@@ -546,9 +545,6 @@ internal static class GlyphRasterizer
 
     [DllImport("gdi32.dll", EntryPoint = "GetTextMetricsW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetTextMetricsW(IntPtr hdc, out TextMetrics metrics);
-
-    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool SystemParametersInfoW(uint action, uint uiParam, ref NonClientMetricsW data, uint winIni);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Fixed
@@ -639,27 +635,5 @@ internal static class GlyphRasterizer
 
         public int Ascent => tmAscent;
         public int Descent => tmDescent;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NonClientMetricsW
-    {
-        public int cbSize;
-        public int iBorderWidth;
-        public int iScrollWidth;
-        public int iScrollHeight;
-        public int iCaptionWidth;
-        public int iCaptionHeight;
-
-        public LOGFONTW lfCaptionFont;
-
-        public int iSmCaptionWidth;
-        public int iSmCaptionHeight;
-
-        public LOGFONTW lfMenuFont;
-
-        public LOGFONTW lfMessageFont;
-
-        public int iPaddedBorderWidth;
     }
 }

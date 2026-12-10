@@ -10,6 +10,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Ta.Annotation" />
+    <InternalsVisibleTo Include="Ta.Platform.Tests" />
+    <InternalsVisibleTo Include="Ta.Annotation.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Ta.Core\Ta.Core.csproj" />
   </ItemGroup>
 

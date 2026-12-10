@@ -37,6 +37,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- snapkit 主界面：网页放在 exe 旁边的 ui 文件夹，用系统自带的 WebView2 显示。 -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <Content Include="UI\Home\web\**" Link="ui\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- snapkit M6：托盘弹层、结果条徽章用的品牌图标，内嵌进程序集。 -->
     <EmbeddedResource Include="..\..\assets\snapkit-256.png" LogicalName="snapkit.BrandIcon.png" />
   </ItemGroup>

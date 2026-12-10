@@ -44,12 +44,6 @@ public static class SettingsAppLauncher
         return null;
     }
 
-    /// <summary>打开欢迎页（对应 ShowWelcome）。返回是否成功拉起。</summary>
-    public static bool ShowWelcome(TrayIconHost tray)
-    {
-        return Launch(tray, "--window=welcome", "欢迎页");
-    }
-
     /// <summary>打开设置窗（对应 ShowSettings）。返回是否成功拉起。</summary>
     public static bool ShowSettings(TrayIconHost tray)
     {

@@ -544,6 +544,29 @@ public sealed class CaptureActionRouter
         return (ResultTexts.FromLayout(layout), ResultTexts.FromLayout(layout, translations));
     }
 
+    /// <summary>snapkit 主界面：认出图里的字，逐行翻译，按原图排版返回译文。</summary>
+    public async Task<string> TranslateImageTextAsync(RgbaBitmap image, CancellationToken cancellationToken = default)
+    {
+        _translation.ValidateConfiguration();
+        var lines = await _ocr.RecognizeLinesAsync(image, cancellationToken);
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var translations = await _translation.TranslateSegmentsAsync(lines.Select(l => l.Text).ToList(), cancellationToken);
+        return ResultTexts.FromLayout(LayoutOf(lines, image), translations).Plain;
+    }
+
+    /// <summary>snapkit 主界面：认出图里的字。</summary>
+    public async Task<string> ReadImageTextAsync(RgbaBitmap image, CancellationToken cancellationToken = default)
+    {
+        var settings = CaptureSettings.Load(RequireSettings());
+        var result = await _ocr.RecognizeAsync(
+            image, new OcrRequestOptions(settings.RecognitionLanguages, settings.MergeWrappedLines), cancellationToken);
+        return result.Text;
+    }
+
     /// <summary>
     /// 文字翻译链路：本地 OCR 取字 → 文字模型翻译；本地不可用或置信度低时回退视觉模型。
     /// 对应 Mac 版 <c>performTranslation</c> 的 textOnly 分支（:684-752）。
@@ -630,7 +653,8 @@ public sealed class CaptureActionRouter
                 return CaptureOutcome.Cancelled();
             }
 
-            Show(ResultBarKind.Success, "截图已保存",
+            await CommitImageAsync(request, cancellationToken);
+            Show(ResultBarKind.Success, "截图已保存，也复制好了",
                 Path.GetFileName(path), autoHide: true);
             return CaptureOutcome.Completed("截图已保存");
         }
@@ -654,7 +678,8 @@ public sealed class CaptureActionRouter
         try
         {
             var path = await _exporter.QuickSaveAsync(request.Image, "snapkit", cancellationToken);
-            Show(ResultBarKind.Success, "已保存到图片/snapkit", Path.GetFileName(path), autoHide: true);
+            await CommitImageAsync(request, cancellationToken);
+            Show(ResultBarKind.Success, "已保存，也复制好了", Path.GetFileName(path), autoHide: true);
             return CaptureOutcome.Completed("截图已保存");
         }
         catch (OperationCanceledException)

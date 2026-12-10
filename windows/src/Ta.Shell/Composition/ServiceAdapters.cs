@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Ta.Core.Capture;
 using Ta.Core.Imaging;
 using Ta.Shell.Contracts;
+using Ta.Shell.Platform;
 using Ta.Shell.Models;
 using WinForms = System.Windows.Forms;
 
@@ -55,19 +56,13 @@ public sealed class FileScreenshotExporter : IScreenshotExporter
         return Task.FromResult<IReadOnlyList<string>?>(paths);
     }
 
-    /// <summary>
-    /// 快速保存的默认目录（snapkit M4）：「图片」库下的 snapkit 文件夹，不存在时创建。
-    /// </summary>
-    public static string DefaultDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "snapkit");
-
     /// <inheritdoc />
     public Task<string> QuickSaveAsync(
         RgbaBitmap image,
         string baseName,
         CancellationToken cancellationToken = default)
     {
-        var directory = DefaultDirectory;
+        var directory = CaptureFolders.Screenshots;
         Directory.CreateDirectory(directory);
 
         var fileName = BuildFileName(baseName, "png");
@@ -239,7 +234,9 @@ public sealed class ScreenRecordingSessionAdapter : IScreenRecordingSession
     {
         var options = new Ta.Recording.RecordingOptions
         {
-            OutputPath = UniquePath(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)),
+            OutputPath = UniquePath(Path.Combine(
+                CaptureFolders.Recordings,
+                Path.GetFileName(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now)))),
             CaptureSystemAudio = _settings.ReadBool(Orchestration.SettingKeys.RecordSystemAudio, true),
             CaptureMicrophone = _settings.ReadBool(Orchestration.SettingKeys.RecordMicrophone, false),
         };

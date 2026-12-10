@@ -1,6 +1,6 @@
 namespace Ta.Shell.Platform;
 
-/// <summary>最近一条截图或录屏（托盘面板“最近”区显示）。</summary>
+/// <summary>最近一条截图或录屏（主界面显示）。</summary>
 public sealed record RecentCapture(string Path, RecentCaptureKind Kind, DateTime Time, long Bytes);
 
 public enum RecentCaptureKind
@@ -10,11 +10,10 @@ public enum RecentCaptureKind
 }
 
 /// <summary>
-/// snapkit：截图和录屏的保存位置，以及“最近截图”的存取。
+/// snapkit：“最近截图”的存取。保存位置见 <see cref="CaptureFolders"/>。
 ///
-/// 截图原本只进剪贴板，过后就找不到了。开启“在本机保存截图历史”（默认开）后，
-/// 复制和钉图的截图各存一份到 <see cref="HistoryDirectory"/>，只保留最近
-/// <see cref="DefaultKeep"/> 张；托盘面板把它们和 Ctrl+S 保存的截图、录屏按时间合在一起显示。
+/// 截图原本只进剪贴板，过后就找不到了。开启“留住每一张截图”（默认开）后，
+/// 复制和钉图的截图各存一份；主界面把它们和 Ctrl+S 保存的截图、录屏按时间合在一起显示。
 /// </summary>
 public sealed class CaptureHistory
 {
@@ -23,27 +22,21 @@ public sealed class CaptureHistory
 
     private const string FilePrefix = "snapkit 截图 ";
 
-    private readonly string _directory;
-    private readonly int _keep;
+    private readonly Func<string> _directory;
+    private readonly Func<int> _keep;
     private readonly object _gate = new();
 
     public CaptureHistory(string directory, int keep = DefaultKeep)
+        : this(() => directory, () => keep)
     {
-        ArgumentException.ThrowIfNullOrEmpty(directory);
-        ArgumentOutOfRangeException.ThrowIfLessThan(keep, 1);
+    }
+
+    /// <summary>文件夹和张数用户随时会改，每次存的时候再问。张数为 0 表示不限。</summary>
+    public CaptureHistory(Func<string> directory, Func<int> keep)
+    {
         _directory = directory;
         _keep = keep;
     }
-
-    /// <summary>截图（Ctrl+S、另存为默认位置）：图片\snapkit。</summary>
-    public static string ScreenshotDirectory => Composition.FileScreenshotExporter.DefaultDirectory;
-
-    /// <summary>自动保存的最近截图：图片\snapkit\最近截图。</summary>
-    public static string HistoryDirectory => System.IO.Path.Combine(ScreenshotDirectory, "最近截图");
-
-    /// <summary>录屏：视频\snapkit。</summary>
-    public static string RecordingDirectory =>
-        System.IO.Path.GetDirectoryName(Ta.Recording.ScreenRecorder.DefaultOutputPath(DateTime.Now))!;
 
     /// <summary>存一张截图，返回文件路径。同一秒内多张时追加序号，不覆盖。</summary>
     public string Save(byte[] png, DateTime now)
@@ -52,29 +45,35 @@ public sealed class CaptureHistory
 
         lock (_gate)
         {
-            Directory.CreateDirectory(_directory);
+            var directory = _directory();
+            Directory.CreateDirectory(directory);
 
             var stem = $"{FilePrefix}{now:yyyyMMdd-HHmmss}";
-            var target = System.IO.Path.Combine(_directory, stem + ".png");
+            var target = System.IO.Path.Combine(directory, stem + ".png");
             for (var suffix = 2; File.Exists(target); suffix++)
             {
-                target = System.IO.Path.Combine(_directory, $"{stem}-{suffix}.png");
+                target = System.IO.Path.Combine(directory, $"{stem}-{suffix}.png");
             }
 
             File.WriteAllBytes(target, png);
-            Prune();
+            Prune(directory, _keep());
             return target;
         }
     }
 
     /// <summary>只删自己存的文件（按前缀），用户放进这个文件夹的其他文件不动。</summary>
-    private void Prune()
+    private static void Prune(string directory, int keep)
     {
-        var old = new DirectoryInfo(_directory)
+        if (keep <= 0)
+        {
+            return;
+        }
+
+        var old = new DirectoryInfo(directory)
             .EnumerateFiles(FilePrefix + "*.png")
             .OrderByDescending(file => file.LastWriteTimeUtc)
             .ThenByDescending(file => file.Name, StringComparer.Ordinal)
-            .Skip(_keep);
+            .Skip(keep);
 
         foreach (var file in old)
         {
@@ -92,62 +91,45 @@ public sealed class CaptureHistory
         }
     }
 
-    /// <summary>
-    /// 最近的截图和录屏，按修改时间从新到旧。截图取 <paramref name="screenshotDirectories"/>
-    /// 各自顶层的图片，录屏取 <paramref name="recordingDirectory"/> 顶层的 MP4；文件夹不存在就跳过。
-    /// </summary>
-    public static IReadOnlyList<RecentCapture> Latest(
-        int count,
-        IEnumerable<string> screenshotDirectories,
-        string recordingDirectory)
+    /// <summary>按扩展名判断是截图还是录屏；都不是返回 null。</summary>
+    public static RecentCaptureKind? KindOf(string fileName) =>
+        System.IO.Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".png" or ".jpg" or ".jpeg" => RecentCaptureKind.Screenshot,
+            ".mp4" => RecentCaptureKind.Recording,
+            _ => null,
+        };
+
+    /// <summary>这些文件夹（只看顶层）里最近的截图和录屏，从新到旧；文件夹不存在就跳过。</summary>
+    public static IReadOnlyList<RecentCapture> Latest(int count, params string[] directories)
     {
-        if (count <= 0)
-        {
-            return Array.Empty<RecentCapture>();
-        }
-
         var found = new List<RecentCapture>();
-        foreach (var directory in screenshotDirectories)
+        foreach (var directory in directories.Where(Directory.Exists))
         {
-            Collect(found, directory, RecentCaptureKind.Screenshot, ".png", ".jpg", ".jpeg");
+            try
+            {
+                found.AddRange(
+                    from file in new DirectoryInfo(directory).EnumerateFiles()
+                    let kind = KindOf(file.Name)
+                    where kind is not null
+                    select new RecentCapture(file.FullName, kind.Value, file.LastWriteTime, file.Length));
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
-
-        Collect(found, recordingDirectory, RecentCaptureKind.Recording, ".mp4");
 
         return found
             .OrderByDescending(item => item.Time)
             .ThenByDescending(item => item.Path, StringComparer.Ordinal)
-            .Take(count)
+            .Take(Math.Max(0, count))
             .ToList();
     }
 
-    /// <summary>默认位置下最近的截图和录屏。</summary>
+    /// <summary>当前保存位置下最近的截图和录屏。</summary>
     public static IReadOnlyList<RecentCapture> Latest(int count) =>
-        Latest(count, new[] { ScreenshotDirectory, HistoryDirectory }, RecordingDirectory);
-
-    private static void Collect(
-        List<RecentCapture> found, string directory, RecentCaptureKind kind, params string[] extensions)
-    {
-        if (!Directory.Exists(directory))
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
-            {
-                if (extensions.Contains(file.Extension, StringComparer.OrdinalIgnoreCase))
-                {
-                    found.Add(new RecentCapture(file.FullName, kind, file.LastWriteTime, file.Length));
-                }
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
+        Latest(count, CaptureFolders.Screenshots, CaptureFolders.History, CaptureFolders.Recordings);
 }

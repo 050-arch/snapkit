@@ -41,7 +41,7 @@ namespace Ta.Shell;
 ///        └─ CaptureActionRouter
 ///        └─ CaptureCoordinator
 ///        └─ AppModel
-///        └─ TrayIconHost（托盘 + popover）
+///        └─ TrayIconHost（托盘）
 /// </code>
 ///
 /// 内存假实现保留在 <see cref="Ta.Shell.Fakes"/>（单测仍在用），生产组装不再引用。
@@ -274,6 +274,7 @@ internal static class Program
         // ── 设置存储：与设置窗共用 %LOCALAPPDATA%\Ta\settings.json ────────────
         using var settings = new JsonAppSettingsStore();
         Log($"设置文件：{settings.FilePath}");
+        CaptureFolders.Root = settings.Read(SettingKeys.SaveFolder);
 
         // ── 真实子系统 ───────────────────────────────────────────────────────
         using var clipboard = new Win32ClipboardService();
@@ -339,11 +340,9 @@ internal static class Program
 
         // ── 自身窗口隐藏（任务书 E 项）───────────────────────────────────────
         var appWindows = new AppWindowVisibility();
-        appWindows.Register(tray.HideForCapture, tray.RestoreAfterCapture);
         appWindows.Register(resultBar.Hide, () => { /* 结果条按自身节奏出现，不自动恢复 */ });
 
         // 永久排除：即使某条路径漏了隐藏，WGC 也抓不到 Ta 的窗口。
-        appWindows.EnableCaptureExclusion(tray.ExcludePopoverFromCapture);
         appWindows.EnableCaptureExclusion(resultBar.ExcludeFromCapture);
 
         // ── 快捷键（设置窗改键后经文件监视自动重载）──────────────────────────
@@ -365,7 +364,9 @@ internal static class Program
             ocr, multimodal, translation, editor, pins, encoder, clipboard, exporter,
             resultBar, settings, confirmCloudEnhancement: ConfirmCloudEnhancement,
             resultText: resultTextWindow,
-            history: new CaptureHistory(CaptureHistory.HistoryDirectory));
+            history: new CaptureHistory(
+                () => CaptureFolders.History,
+                () => settings.ReadInt(SettingKeys.HistoryKeep, CaptureHistory.DefaultKeep)));
 
         var coordinator = new CaptureCoordinator(
             capture,
@@ -380,32 +381,59 @@ internal static class Program
             overlayFactory: PlatformSelectionOverlay.Factory,
             recording: new ScreenRecordingSessionAdapter(settings));
 
+        // ── 主界面 ───────────────────────────────────────────────────────────
+        // 主界面在自己的线程上，要在本线程做的事（截图、设置同步）排进这个队列，由主循环执行。
+        var mainActions = new ConcurrentQueue<Action>();
+        AppModel app = null!;
+        var textIndex = new OcrIndex(
+            Path.Combine(Path.GetDirectoryName(settings.FilePath)!, "ocr-index.json"),
+            image => router.ReadImageTextAsync(image));
+        var home = new UI.Home.HomeWindow(window => new UI.Home.HomeBackend(new UI.Home.HomeServices
+        {
+            Settings = settings,
+            Clipboard = clipboard,
+            Pins = pins,
+            Router = router,
+            Text = textIndex,
+            PickFolder = window.PickFolder,
+            SettingsChanged = () => Interlocked.Exchange(ref hotKeysReloadPending, 1),
+            OpenAdvancedSettings = () => SettingsAppLauncher.ShowSettings(tray),
+            Capture = mode =>
+            {
+                window.Minimize();
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(350); // 等窗口缩下去，免得截到它自己
+                    mainActions.Enqueue(() =>
+                    {
+                        switch (mode)
+                        {
+                            case "fullscreen":
+                                _ = coordinator.CaptureFullScreenAsync();
+                                break;
+                            case "record":
+                                _ = coordinator.StartRecordingAsync();
+                                break;
+                            default:
+                                app.StartCapture(mode == "long" ? CaptureMode.Long : CaptureMode.Interactive);
+                                break;
+                        }
+                    });
+                });
+            },
+        }));
+
         var hooks = new AppModelHooks
         {
             CloseSelfPanels = () =>
             {
-                tray.ClosePopover();
                 appWindows.HideForCapture();
             },
 
             RestoreSelfPanels = () => appWindows.RestoreAfterCapture(),
 
-            // 欢迎页 / 设置页 = Ta.Settings 独立进程（WinForms 托盘与 WPF 设置窗互不拖累）。
-            ShowWelcome = () =>
-            {
-                if (!SettingsAppLauncher.ShowWelcome(tray))
-                {
-                    Log("ShowWelcome：未找到 Ta.Settings.exe。");
-                }
-            },
-
-            ShowSettings = () =>
-            {
-                if (!SettingsAppLauncher.ShowSettings(tray))
-                {
-                    Log("ShowSettings：未找到 Ta.Settings.exe。");
-                }
-            },
+            ShowWelcome = () => home.Show(),
+            ShowSettings = () => home.Show("settings"),
 
             PinClipboard = () => pins.PinFromClipboard(),
             HideAllPins = () => pins.HideAll(),
@@ -414,7 +442,7 @@ internal static class Program
             RestoreLastClosedPin = () => pins.RestoreLastClosed(),
         };
 
-        var app = new AppModel(
+        app = new AppModel(
             hotKeys, coordinator, ocr, settings, hooks,
             agentBridge, args, delay: RealDelay);
 
@@ -426,30 +454,15 @@ internal static class Program
         };
 
         tray.PinActionRequested += app.HandlePinAction;
-
-        // snapkit：点托盘图标，面板顶部列出最近的截图和录屏。
-        tray.RecentProvider = () => CaptureHistory.Latest(MenuBarLayout.RecentRowCount);
-
-        tray.FooterActionRequested += id =>
+        tray.HomeRequested += page => home.Show(page);
+        tray.QuitRequested += () =>
         {
-            if (id == "quit")
-            {
-                Log("退出。");
-                tray.Dispose();
-                Environment.Exit(0);
-            }
+            Log("退出。");
+            tray.Dispose();
+            Environment.Exit(0);
         };
 
-        app.StateChanged += () =>
-        {
-            tray.SetStatusText(app.StatusText);
-
-            // 快捷键改绑后刷新 popover 上的键面显示。
-            if (tray.IsPopoverOpen)
-            {
-                tray.SetShortcuts(hotKeys.ActiveShortcuts);
-            }
-        };
+        app.StateChanged += () => tray.SetStatusText(app.StatusText);
 
         tray.Install($"{TaPalette.BrandName} · {app.StatusText}");
         Log("托盘图标已安装（Shell_NotifyIcon / NIM_ADD）。");
@@ -493,11 +506,13 @@ internal static class Program
         var hotKeyRetry = System.Diagnostics.Stopwatch.StartNew();
         while (!quit.IsSet)
         {
-            // 两条必须周期泵活的东西：
-            //   1. popover 的 .transient 收起（点击外部）
-            //   2. 全局快捷键的 WM_HOTKEY —— 它投到本线程的队列，不泵就收不到
-            tray.ServiceTransientDismissal();
+            // 全局快捷键的 WM_HOTKEY 投到本线程的队列，不泵就收不到（托盘消息也靠它）。
             hotKeys.Pump();
+
+            while (mainActions.TryDequeue(out var action))
+            {
+                action();
+            }
 
             // snapkit：启动时快捷键被占用，就定期再注册，占用的程序退出后 Alt+A 自动恢复。
             if (app.HotKeyRegistrationPending && hotKeyRetry.Elapsed >= HotKeyRetryInterval)
@@ -619,6 +634,10 @@ internal static class Program
                 case LaunchAction.ScheduleCapture when plan.CaptureMode is { } mode:
                     Log($"转发执行：截图 {mode.RawValue()}");
                     app.StartCapture(mode);
+                    break;
+                case LaunchAction.ScheduleWelcome:
+                    Log("转发执行：打开主界面");
+                    app.ShowWelcome();
                     break;
                 case LaunchAction.SchedulePinClipboard:
                     Log("转发执行：钉剪贴板");

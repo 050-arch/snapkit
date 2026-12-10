@@ -1,7 +1,9 @@
 using Ta.Core.Agent;
 using Ta.Core.Capture;
 using Ta.Core.Imaging;
+using Ta.Platform.Overlay;
 using Ta.Shell.Contracts;
+using Ta.Shell.Platform;
 using WinForms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
@@ -21,7 +23,7 @@ namespace Ta.Shell.Composition;
 /// 模糊、放大镜、橡皮、裁剪。快捷键：Ctrl+Z 撤销、Ctrl+Y 重做、
 /// Enter 复制、Esc 关闭（返回 null 表示取消）。
 /// </summary>
-public sealed class InlineAnnotationEditor : IAnnotationEditor
+public sealed partial class InlineAnnotationEditor : IAnnotationEditor
 {
     /// <summary>渲染器与 Agent 桥共用（同一条像素管线）。</summary>
     private static readonly Ta.Annotation.TaAgentAnnotationRenderer Renderer = new();
@@ -87,7 +89,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
     // 编辑窗体
     // ═══════════════════════════════════════════════════════════════════
 
-    private sealed class EditorForm : WinForms.Form
+    internal sealed partial class EditorForm : WinForms.Form
     {
         private static readonly (string Label, AnnotationColor Color)[] Palette =
         {
@@ -109,8 +111,9 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
         private readonly RgbaBitmap _source;
         private readonly Func<AnnotationEditAction, RgbaBitmap, bool> _actionHandler;
 
-        private readonly List<AnnotationOperation> _operations = new();
-        private readonly List<AnnotationOperation> _redo = new();
+        /// <summary>画好的标注、撤销重做，以及写字（与截图用同一套）。</summary>
+        private readonly AnnotationSession _session = new();
+
         private AnnotationRect? _cropRect;
         private int _numberNext = 1;
 
@@ -143,8 +146,9 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             _actionHandler = actionHandler;
 
             Text = "标注 · snapkit";
-            StartPosition = WinForms.FormStartPosition.CenterParent;
+            StartPosition = WinForms.FormStartPosition.CenterScreen;
             ShowInTaskbar = false;
+            TopMost = true; // 钉图在最前面，标注窗口不能被它挡住
             KeyPreview = true;
             BackColor = Drawing.Color.FromArgb(24, 24, 28);
             Font = new Drawing.Font("Microsoft YaHei UI", 9f);
@@ -156,13 +160,13 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             var clientWidth = Math.Min(image.Width, (int)(screen.Width * 0.85)) + chromeWidth;
             var clientHeight = Math.Min(image.Height, (int)(screen.Height * 0.80)) + chromeHeight;
             ClientSize = new Drawing.Size(clientWidth, clientHeight);
-            MinimumSize = new Drawing.Size(720, 420);
+            MinimumSize = new Drawing.Size(930, 460);
 
             // 工具条。
             _toolbar = new WinForms.Panel
             {
                 Dock = WinForms.DockStyle.Top,
-                Height = 64,
+                Height = ToolbarHeight,
                 BackColor = Drawing.Color.FromArgb(36, 36, 40),
             };
 
@@ -181,54 +185,23 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             foreach (var (tool, label) in tools)
             {
                 var captured = tool;
-                var button = MakeToolbarButton(label, 34);
+                var button = MakeToolbarButton(label, label.Length > 2 ? 58 : 40);
                 button.Click += (_, _) => SelectTool(captured);
                 _toolbar.Controls.Add(button);
-                button.Location = new Drawing.Point(x, 4);
-                x += 38;
+                button.Location = new Drawing.Point(x, 6);
+                x += button.Width + 3;
                 _toolButtons.Add(button);
             }
 
             x += 6;
-            foreach (var (label, color) in Palette)
-            {
-                var captured = color;
-                var button = new WinForms.Button
-                {
-                    Size = new Drawing.Size(26, 26),
-                    Location = new Drawing.Point(x, 8),
-                    FlatStyle = WinForms.FlatStyle.Flat,
-                    BackColor = Drawing.Color.FromArgb(
-                        (int)(color.Red * 255), (int)(color.Green * 255), (int)(color.Blue * 255)),
-                    Tag = label,
-                };
-                button.FlatAppearance.BorderSize = 1;
-                button.Click += (_, _) => SelectColor(captured);
-                _toolbar.Controls.Add(button);
-                x += 30;
-                _colorButtons.Add(button);
-            }
-
-            x += 6;
-            foreach (var (label, width) in Widths)
-            {
-                var captured = width;
-                var button = MakeToolbarButton(label, 34);
-                button.Click += (_, _) => SelectWidth(captured);
-                _toolbar.Controls.Add(button);
-                button.Location = new Drawing.Point(x, 8);
-                x += 38;
-                _widthButtons.Add(button);
-            }
-
             _undoButton = MakeToolbarButton("撤销", 48);
-            _undoButton.Location = new Drawing.Point(x, 8);
+            _undoButton.Location = new Drawing.Point(x, 6);
             _undoButton.Click += (_, _) => Undo();
             _toolbar.Controls.Add(_undoButton);
             x += 52;
 
             _redoButton = MakeToolbarButton("重做", 48);
-            _redoButton.Location = new Drawing.Point(x, 8);
+            _redoButton.Location = new Drawing.Point(x, 6);
             _redoButton.Click += (_, _) => Redo();
             _toolbar.Controls.Add(_redoButton);
             x += 56;
@@ -245,7 +218,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
                 {
                     Text = label,
                     Size = new Drawing.Size(56, 26),
-                    Location = new Drawing.Point(x, 8),
+                    Location = new Drawing.Point(x, 6),
                     FlatStyle = WinForms.FlatStyle.Flat,
                     BackColor = highlight ? Drawing.Color.FromArgb(69, 130, 230) : Drawing.Color.FromArgb(56, 56, 62),
                     ForeColor = Drawing.Color.White,
@@ -253,6 +226,39 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
                 button.Click += (_, _) => Commit(captured);
                 _toolbar.Controls.Add(button);
                 x += 60;
+            }
+
+            // 第二行：颜色和粗细；拿着文字工具时换成写字的那一条。
+            x = 8;
+            foreach (var (label, color) in Palette)
+            {
+                var captured = color;
+                var button = new WinForms.Button
+                {
+                    Size = new Drawing.Size(26, 26),
+                    Location = new Drawing.Point(x, SecondRow + 4),
+                    FlatStyle = WinForms.FlatStyle.Flat,
+                    BackColor = Drawing.Color.FromArgb(
+                        (int)(color.Red * 255), (int)(color.Green * 255), (int)(color.Blue * 255)),
+                    Tag = label,
+                };
+                button.FlatAppearance.BorderSize = 1;
+                button.Click += (_, _) => SelectColor(captured);
+                _toolbar.Controls.Add(button);
+                x += 30;
+                _colorButtons.Add(button);
+            }
+
+            x += 6;
+            foreach (var (label, width) in Widths)
+            {
+                var captured = width;
+                var button = MakeToolbarButton(label, 40);
+                button.Click += (_, _) => SelectWidth(captured);
+                _toolbar.Controls.Add(button);
+                button.Location = new Drawing.Point(x, SecondRow + 4);
+                x += 43;
+                _widthButtons.Add(button);
             }
 
             // 画布。
@@ -277,9 +283,14 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
             Controls.Add(_canvasPanel);
             Controls.Add(_toolbar);
+            SetUpText();
 
             KeyDown += OnFormKeyDown;
-            Shown += (_, _) => RenderToDisplay();
+            Shown += (_, _) =>
+            {
+                RenderToDisplay();
+                Activate();
+            };
             SelectTool(EditorTool.Rectangle);
         }
 
@@ -298,6 +309,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
         private void SelectTool(EditorTool tool)
         {
             _tool = tool;
+            OnToolSelected();
             foreach (var button in _toolButtons)
             {
                 var selected = button.Text switch
@@ -350,11 +362,8 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         private AnnotationPoint ImagePointOf(WinForms.MouseEventArgs e)
         {
-            // PictureBox 是 AutoSize（1:1），滚动偏移由 AutoScrollPosition 补偿
-            //（AutoScrollPosition 返回负值，取反即滚动量）。
-            var offsetX = -_canvasPanel.AutoScrollPosition.X;
-            var offsetY = -_canvasPanel.AutoScrollPosition.Y;
-            return new AnnotationPoint(e.X + offsetX, e.Y + offsetY);
+            // PictureBox 跟着滚动条一起移动，鼠标位置本来就是图上的位置。
+            return new AnnotationPoint(e.X, e.Y);
         }
 
         private void OnCanvasMouseDown(object? sender, WinForms.MouseEventArgs e)
@@ -374,7 +383,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
             if (_tool == EditorTool.Text)
             {
-                BeginTextInput(point);
+                TextMouseDown(point);
                 return;
             }
 
@@ -393,6 +402,12 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         private void OnCanvasMouseMove(object? sender, WinForms.MouseEventArgs e)
         {
+            if (_tool == EditorTool.Text)
+            {
+                TextMouseMove(ImagePointOf(e));
+                return;
+            }
+
             if (_dragStart is null || e.Button != WinForms.MouseButtons.Left)
             {
                 return;
@@ -417,6 +432,12 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         private void OnCanvasMouseUp(object? sender, WinForms.MouseEventArgs e)
         {
+            if (_tool == EditorTool.Text && e.Button == WinForms.MouseButtons.Left)
+            {
+                TextMouseUp(ImagePointOf(e));
+                return;
+            }
+
             if (_dragStart is null)
             {
                 return;
@@ -493,6 +514,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         private void OnCanvasPaint(object? sender, WinForms.PaintEventArgs e)
         {
+            PaintText(e.Graphics);
             if (_dragStart is null || _dragCurrent is null || _displayImage is null)
             {
                 return;
@@ -554,75 +576,21 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             });
         }
 
-        // ── 文字输入 ─────────────────────────────────────────────────
-
-        private void BeginTextInput(AnnotationPoint point)
-        {
-            var input = new WinForms.TextBox
-            {
-                Parent = _canvasPanel,
-                Location = new Drawing.Point(
-                    (int)point.X - _canvasPanel.AutoScrollPosition.X,
-                    (int)point.Y - _canvasPanel.AutoScrollPosition.Y),
-                Font = new Drawing.Font("Microsoft YaHei UI", (float)Math.Max(14, _lineWidth * 2.4)),
-                BackColor = Drawing.Color.White,
-                Width = 220,
-            };
-            _canvasPanel.Controls.Add(input);
-            input.BringToFront();
-            input.Focus();
-
-            void CommitText()
-            {
-                var text = input.Text.Trim();
-                input.Parent?.Controls.Remove(input);
-                input.Dispose();
-                if (text.Length > 0)
-                {
-                    AppendOperation(AnnotationOperation.CreateText(new AnnotationTextOperation(
-                        NewId(), point, text, _color, FontSize: Math.Max(14, _lineWidth * 2.4))));
-                }
-            }
-
-            input.KeyDown += (_, args) =>
-            {
-                if (args.KeyCode == WinForms.Keys.Enter)
-                {
-                    args.SuppressKeyPress = true;
-                    CommitText();
-                }
-                else if (args.KeyCode == WinForms.Keys.Escape)
-                {
-                    args.SuppressKeyPress = true;
-                    input.Parent?.Controls.Remove(input);
-                    input.Dispose();
-                }
-            };
-
-            input.LostFocus += (_, _) =>
-            {
-                if (!input.IsDisposed)
-                {
-                    CommitText();
-                }
-            };
-        }
-
         // ── 橡皮 ─────────────────────────────────────────────────────
 
         private void EraseAt(AnnotationPoint point)
         {
             const double hitRadius = 12;
 
-            for (var index = _operations.Count - 1; index >= 0; index--)
+            for (var index = _session.Operations.Count - 1; index >= 0; index--)
             {
-                if (!OperationHits(_operations[index], point, hitRadius))
+                if (!OperationHits(_session.Operations[index], point, hitRadius))
                 {
                     continue;
                 }
 
-                _operations.RemoveAt(index);
-                _redo.Clear();
+                _session.Select(index);
+                _session.DeleteSelected();
                 RenderToDisplay();
                 return;
             }
@@ -640,8 +608,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
                 _ when operation.Arrow is { } arrow => DistanceToSegment(point, arrow.Start, arrow.End) <= radius + arrow.LineWidth / 2,
                 _ when operation.Stroke is { } stroke => stroke.Points.Length > 0 &&
                     stroke.Points.Any(p => Distance(point, p) <= radius + stroke.LineWidth / 2),
-                _ when operation.Text is { } text => InRect(new AnnotationRect(
-                    text.Origin.X, text.Origin.Y, text.FontSize * text.Text.Length * 0.62, text.FontSize * 1.4)),
+                _ when operation.Text is not null => InRect(AnnotationGeometry.Bounds(operation)),
                 _ when operation.Number is { } number => Distance(point, number.Center) <= number.Diameter / 2 + radius,
                 _ when operation.Blur is { } blur => InRect(blur.Rect),
                 _ when operation.Magnify is { } magnify => InRect(magnify.Rect),
@@ -676,8 +643,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
         {
             if (operation is not null)
             {
-                _operations.Add(operation);
-                _redo.Clear();
+                _session.Add(operation);
             }
 
             RenderToDisplay();
@@ -685,32 +651,26 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         private void Undo()
         {
-            if (_operations.Count == 0)
-            {
-                return;
-            }
-
-            _redo.Add(_operations[^1]);
-            _operations.RemoveAt(_operations.Count - 1);
+            _session.Undo();
             RenderToDisplay();
         }
 
         private void Redo()
         {
-            if (_redo.Count == 0)
-            {
-                return;
-            }
-
-            _operations.Add(_redo[^1]);
-            _redo.RemoveAt(_redo.Count - 1);
+            _session.Redo();
             RenderToDisplay();
         }
 
         private void Commit(AnnotationEditAction action)
         {
+            FinishText();
+
             // 交给编排层（复制/保存/钉图各自走共享后端），成功才关窗。
-            if (_actionHandler(action, RenderCurrent()))
+            // 保存会弹另存为，先让开，别挡住它。
+            TopMost = false;
+            var done = _actionHandler(action, RenderCurrent());
+            TopMost = true;
+            if (done)
             {
                 CommittedAction = action;
                 Close();
@@ -727,6 +687,10 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
                     break;
                 case WinForms.Keys.Enter:
                     Commit(AnnotationEditAction.Copy);
+                    break;
+                case WinForms.Keys.Delete when _session.DeleteSelected():
+                    RenderToDisplay();
+                    e.Handled = true;
                     break;
                 case WinForms.Keys.Z when e.Control && e.Shift:
                     Redo();
@@ -745,18 +709,21 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
 
         // ── 渲染 ─────────────────────────────────────────────────────
 
-        private RgbaBitmap RenderCurrent() => Renderer.Render(_source, _cropRect, _operations);
+        private RgbaBitmap RenderCurrent() => Renderer.Render(_source, _cropRect, _session.Operations);
 
         private void RenderToDisplay()
         {
-            var rendered = RenderCurrent();
+            // 正在写、正在拖的那段文字不进底图，由 PaintText 单独画。
+            var rendered = Renderer.Render(_source, _cropRect,
+                _session.Operations.Where((_, i) => i != LiveIndex).ToList());
+            _rendered = rendered;
             var newImage = ToBitmap(rendered);
             var old = _displayImage;
             _displayImage = newImage;
             _canvas.Image = newImage;
             old?.Dispose();
-            _undoButton.Enabled = _operations.Count > 0;
-            _redoButton.Enabled = _redo.Count > 0;
+            _undoButton.Enabled = _session.CanUndo;
+            _redoButton.Enabled = _session.CanRedo;
             _canvas.Invalidate();
         }
 
@@ -765,6 +732,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
             if (disposing)
             {
                 _displayImage?.Dispose();
+                DisposeText();
             }
 
             base.Dispose(disposing);
@@ -780,7 +748,7 @@ public sealed class InlineAnnotationEditor : IAnnotationEditor
     }
 
     /// <summary>编辑工具。对应 Mac 版 inline 工具集的子集命名。</summary>
-    private enum EditorTool
+    internal enum EditorTool
     {
         Rectangle,
         Ellipse,

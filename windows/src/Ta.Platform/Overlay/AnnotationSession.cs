@@ -70,6 +70,7 @@ public sealed class AnnotationSession
 
     private List<AnnotationOperation> _operations = new();
     private readonly Stack<List<AnnotationOperation>> _history = new();
+    private readonly Stack<List<AnnotationOperation>> _undone = new();
     private readonly List<AnnotationPoint> _draftPoints = new();
     private AnnotationPoint _draftStart;
     private AnnotationPoint _draftEnd;
@@ -425,7 +426,19 @@ public sealed class AnnotationSession
         _moveOriginal = null;
     }
 
-    private void PushHistory() => _history.Push(new List<AnnotationOperation>(_operations));
+    private void PushHistory()
+    {
+        _history.Push(new List<AnnotationOperation>(_operations));
+        _undone.Clear();
+    }
+
+    /// <summary>加一个别处画好的标注（钉图标注窗口用）。</summary>
+    public void Add(AnnotationOperation operation)
+    {
+        PushHistory();
+        _operations.Add(operation);
+        SelectedIndex = null;
+    }
 
     /// <summary>点选工具；再点同一个工具取消选择（回到可调整选区的状态）。</summary>
     public void ToggleTool(AnnotationTool tool)
@@ -550,7 +563,24 @@ public sealed class AnnotationSession
             return false;
         }
 
+        _undone.Push(_operations);
         _operations = _history.Pop();
+        SelectedIndex = null;
+        return true;
+    }
+
+    public bool CanRedo => _undone.Count > 0 && !IsDrafting && !IsMoving;
+
+    /// <summary>恢复刚撤销的一步。</summary>
+    public bool Redo()
+    {
+        if (!CanRedo)
+        {
+            return false;
+        }
+
+        _history.Push(_operations);
+        _operations = _undone.Pop();
         SelectedIndex = null;
         return true;
     }

@@ -515,6 +515,24 @@ public class AnnotationSessionTests
         Assert.Equal(AnnotationSession.MaxFontSize, next.FontSize);
     }
 
+    [Fact]
+    public void 撤销后能重做_画了新的就不能再重做()
+    {
+        var session = With(AnnotationTool.Text);
+        Write(session, 0, 0, "一");
+        session.Add(AnnotationOperation.CreateNumber(new AnnotationNumberOperation("n", new AnnotationPoint(5, 5), 1, session.Color, 28)));
+        session.Undo();
+        session.Undo();
+        Assert.Empty(session.Operations);
+
+        Assert.True(session.Redo());
+        Assert.Equal("一", Assert.Single(session.Operations).Text!.Text);
+
+        Write(session, 0, 50, "二");
+        Assert.False(session.Redo());
+        Assert.Equal(2, session.Operations.Count);
+    }
+
     // ── M3c：表情贴纸 ───────────────────────────────────────────────
 
     [Fact]

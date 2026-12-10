@@ -80,11 +80,14 @@ internal sealed class TextInputBox : IDisposable
 
     public bool IsOpen => !_closed;
 
+    /// <summary>键盘还在这里（没切去别的窗口）。</summary>
+    public bool IsForeground => !_closed && Native.GetForegroundWindow() == _host;
+
     /// <summary>输入法还没上屏的字。</summary>
     public string Composition { get; private set; } = string.Empty;
 
-    /// <summary>已经打好的字，换行是 \n。</summary>
-    public string Text => Raw().Replace("\r\n", "\n");
+    /// <summary>已经打好的字，换行是 \n；Tab 画不出来，当空格。</summary>
+    public string Text => Raw().Replace("\r\n", "\n").Replace('\t', ' ');
 
     /// <summary>选中的范围（光标也算：起止相同）。</summary>
     public (int Start, int End) Selection
@@ -158,6 +161,12 @@ internal sealed class TextInputBox : IDisposable
 
     private IntPtr EditProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
+        // 开在对话框（钉图的标注窗口）里时，Tab、回车、Esc 也归输入框。
+        if (message == 0x0087 /* WM_GETDLGCODE */)
+        {
+            return (IntPtr)4; // DLGC_WANTALLKEYS
+        }
+
         if (message == Native.WM_KEYDOWN)
         {
             var vk = (int)wParam.ToInt64();

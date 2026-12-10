@@ -558,16 +558,7 @@ internal static class ToolbarPainter
 
         if (hover && !open)
         {
-            var tip = part switch
-            {
-                OptionsPart.Font => "字体",
-                OptionsPart.Smaller => "小一点",
-                OptionsPart.Size => "字号",
-                OptionsPart.Larger => "大一点",
-                OptionsPart.Bold => "加粗",
-                OptionsPart.Plate => "垫一块底色，字更清楚",
-                _ => "更多颜色",
-            };
+            var tip = TipOf(part);
             var size = g.MeasureString(tip, TooltipFont);
             var box = new RectangleF(cx - size.Width / 2 - 5, r.Bottom + Padding + 4, size.Width + 10, size.Height + 4);
             using var path = RoundedRect(box, 3);
@@ -576,6 +567,17 @@ internal static class ToolbarPainter
             g.DrawString(tip, TooltipFont, Brushes.White, box, center);
         }
     }
+
+    internal static string TipOf(OptionsPart part) => part switch
+    {
+        OptionsPart.Font => "字体",
+        OptionsPart.Smaller => "小一点",
+        OptionsPart.Size => "字号",
+        OptionsPart.Larger => "大一点",
+        OptionsPart.Bold => "加粗",
+        OptionsPart.Plate => "垫一块底色，字更清楚",
+        _ => "更多颜色",
+    };
 
     private const int Padding = OptionsBarLayout.Padding;
 

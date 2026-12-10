@@ -176,7 +176,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
 
     private const string TextStyleKey = "annotationTextStyle";
 
-    private static TextStyle? LoadTextStyle()
+    internal static TextStyle? LoadTextStyle()
     {
         try
         {
@@ -190,7 +190,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         }
     }
 
-    private static void SaveTextStyle(TextStyle? style)
+    internal static void SaveTextStyle(TextStyle? style)
     {
         if (style is null || Settings is null)
         {

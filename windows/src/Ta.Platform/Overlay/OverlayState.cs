@@ -110,7 +110,7 @@ internal sealed class OverlayState
     public long CaretSince { get; set; }
 
     /// <summary>画在屏幕上的那段文字（正在写、拖动或拉大小的），没变就不重画。</summary>
-    public (Ta.Core.Agent.AnnotationOperation Op, System.Drawing.Bitmap Image, System.Drawing.RectangleF At)? TextImage { get; set; }
+    public LiveText? TextImage { get; set; }
 
     /// <summary>
     /// 本次会话是否用过文字框。文字框会把前台抢过来，截图结束时要把前台还给原来的应用。

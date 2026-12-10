@@ -95,8 +95,14 @@ internal sealed class OverlayState
     /// <summary>正在输入的文字框（snapkit M3b）；没有时为 null。</summary>
     public TextInputBox? TextInput { get; set; }
 
-    /// <summary>当前文字框对应的标注左上角（选区内局部坐标）。</summary>
-    public (double X, double Y) TextOrigin { get; set; }
+    /// <summary>正在用鼠标在文字里选字：从第几个字开始拖的。</summary>
+    public int? TextSelectAnchor { get; set; }
+
+    /// <summary>上次打字或动光标的时刻，光标从这时起重新闪。</summary>
+    public long CaretSince { get; set; }
+
+    /// <summary>画在屏幕上的那段文字（正在写、拖动或拉大小的），没变就不重画。</summary>
+    public (Ta.Core.Agent.AnnotationOperation Op, System.Drawing.Bitmap Image, System.Drawing.RectangleF At)? TextImage { get; set; }
 
     /// <summary>
     /// 本次会话是否用过文字框。文字框会把前台抢过来，截图结束时要把前台还给原来的应用。

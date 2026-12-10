@@ -13,6 +13,13 @@ public class AnnotationSessionTests
         return session;
     }
 
+    private static bool Write(AnnotationSession session, double x, double y, string text)
+    {
+        session.BeginText(x, y);
+        session.UpdateText(text);
+        return session.EndText();
+    }
+
     private static void Drag(AnnotationSession session, double x1, double y1, double x2, double y2)
     {
         session.Begin(x1, y1);
@@ -294,7 +301,7 @@ public class AnnotationSessionTests
         session.SelectColor(2);
         session.SelectSize(2);
 
-        Assert.True(session.AddText(12, 34, "你好 snapkit\n第二行  "));
+        Assert.True(Write(session, 12, 34, "你好 snapkit\n第二行  "));
 
         var text = Assert.Single(session.Operations).Text!;
         Assert.Equal(new AnnotationPoint(12, 34), text.Origin);
@@ -309,7 +316,7 @@ public class AnnotationSessionTests
     {
         var session = With(AnnotationTool.Text);
 
-        Assert.False(session.AddText(0, 0, "  \n "));
+        Assert.False(Write(session, 0, 0, "  \n "));
         Assert.False(session.HasOperations);
         Assert.False(session.CanUndo);
     }
@@ -319,7 +326,7 @@ public class AnnotationSessionTests
     {
         var session = With(AnnotationTool.Text);
         session.SelectSize(0); // 16 px
-        session.AddText(0, 0, "中文字\nab");
+        Write(session, 0, 0, "中文字\nab");
 
         var bounds = AnnotationGeometry.Bounds(session.Operations[0]);
 
@@ -331,12 +338,111 @@ public class AnnotationSessionTests
     public void 文字缩放同时缩放位置和字号()
     {
         var session = With(AnnotationTool.Text);
-        session.AddText(10, 20, "x");
+        Write(session, 10, 20, "x");
 
         var text = AnnotationGeometry.Scale(session.Operations, 2)[0].Text!;
 
         Assert.Equal(new AnnotationPoint(20, 40), text.Origin);
         Assert.Equal(44, text.FontSize);
+    }
+
+    [Fact]
+    public void 写好的文字能回去改_撤销一次回到原样()
+    {
+        var session = With(AnnotationTool.Text);
+        Write(session, 10, 20, "写错了");
+
+        Assert.True(session.BeginEditText(0));
+        Assert.Equal("写错了", session.EditingText!.Text);
+        session.UpdateText("写对了");
+        Assert.True(session.EndText());
+
+        Assert.Equal("写对了", Assert.Single(session.Operations).Text!.Text);
+        Assert.Equal(new AnnotationPoint(10, 20), session.Operations[0].Text!.Origin);
+        session.Undo();
+        Assert.Equal("写错了", session.Operations[0].Text!.Text);
+    }
+
+    [Fact]
+    public void 回去看一眼没改_不多出撤销步骤()
+    {
+        var session = With(AnnotationTool.Text);
+        Write(session, 10, 20, "没改");
+
+        session.BeginEditText(0);
+        Assert.False(session.EndText());
+
+        session.Undo();
+        Assert.False(session.HasOperations);
+        Assert.False(session.CanUndo);
+    }
+
+    [Fact]
+    public void 删空的文字就没了()
+    {
+        var session = With(AnnotationTool.Text);
+        Write(session, 10, 20, "不要了");
+
+        session.BeginEditText(0);
+        session.UpdateText("");
+        session.EndText();
+
+        Assert.False(session.HasOperations);
+        Assert.Null(session.SelectedIndex);
+        session.Undo();
+        Assert.True(session.HasOperations);
+    }
+
+    [Fact]
+    public void 正在写和写好选中的文字_换颜色大小都跟着变()
+    {
+        var session = With(AnnotationTool.Text);
+        session.BeginText(0, 0);
+        session.UpdateText("字");
+        session.SelectColor(3);
+        session.SelectSize(2);
+        session.EndText();
+        Assert.Equal((AnnotationSession.Palette[3], 30.0), (session.Operations[0].Text!.Color, session.Operations[0].Text!.FontSize));
+
+        session.SelectColor(1);
+
+        Assert.Equal(AnnotationSession.Palette[1], session.Operations[0].Text!.Color);
+        session.Undo();
+        Assert.Equal(AnnotationSession.Palette[3], session.Operations[0].Text!.Color);
+    }
+
+    [Fact]
+    public void 换颜色不影响选中的矩形()
+    {
+        var session = With(AnnotationTool.Rectangle);
+        Drag(session, 0, 0, 50, 50);
+
+        session.SelectColor(3);
+
+        Assert.Equal(AnnotationSession.Palette[0], session.Operations[0].RectShape!.Color);
+    }
+
+    [Fact]
+    public void 拉角上的圆点改大小_左上角不动()
+    {
+        var session = With(AnnotationTool.Text);
+        Write(session, 10, 20, "放大");
+        var b = AnnotationGeometry.Bounds(session.Operations[0]);
+
+        Assert.True(session.BeginScale());
+        session.ScaleTo(b.X + b.Width * 2, b.Y + b.Height * 2);
+        session.EndScale();
+
+        Assert.Equal(44, session.Operations[0].Text!.FontSize);
+        Assert.Equal(new AnnotationPoint(10, 20), session.Operations[0].Text!.Origin);
+        session.Undo();
+        Assert.Equal(22, session.Operations[0].Text!.FontSize);
+
+        session.Select(0);
+        session.BeginScale();
+        session.EndScale();
+        session.Undo();
+        Assert.False(session.HasOperations); // 拉了没变不算一步
     }
 
     // ── M3c：表情贴纸 ───────────────────────────────────────────────

@@ -197,22 +197,155 @@ public sealed class AnnotationSession
         return true;
     }
 
-    /// <summary>
-    /// 添加文字标注（snapkit M3b）。<paramref name="origin"/> 是文字左上角，与配方渲染器的
-    /// 约定一致（第一条基线在 origin.y + fontSize）。空白文字不添加。
-    /// </summary>
-    public bool AddText(double x, double y, string text)
+    /// <summary>正在写的文字（还没落定）；没有时为 null。</summary>
+    public AnnotationTextOperation? EditingText { get; private set; }
+
+    /// <summary>正在改的是哪一个已有的文字；新写的为 null。</summary>
+    public int? EditingIndex { get; private set; }
+
+    /// <summary>在 (x, y) 开始写一段新文字（左上角；第一条基线在 y + 字号）。</summary>
+    public void BeginText(double x, double y)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        SelectedIndex = null;
+        EditingIndex = null;
+        EditingText = new AnnotationTextOperation(
+            $"s{_nextId++}", new AnnotationPoint(x, y), string.Empty, Color, FontSize);
+    }
+
+    /// <summary>回去改一段写好的文字。工具、颜色、大小跟着切过去，方便接着调。</summary>
+    public bool BeginEditText(int index)
+    {
+        if (index < 0 || index >= _operations.Count || _operations[index].Text is not { } text || IsDrafting || IsMoving)
         {
             return false;
         }
 
+        SelectedIndex = null;
+        EditingIndex = index;
+        EditingText = text;
+        ActiveTool = AnnotationTool.Text;
+        ColorIndex = Math.Max(0, Palette.ToList().IndexOf(text.Color));
+        SizeLevel = Enumerable.Range(0, SizeLevels).MinBy(level => Math.Abs(FontSizes[level] - text.FontSize));
+        return true;
+    }
+
+    public void UpdateText(string text)
+    {
+        if (EditingText is not null)
+        {
+            EditingText = EditingText with { Text = text };
+        }
+    }
+
+    /// <summary>写完了。空的不留（把已有的删空就是删掉它）；真有变化才算一步撤销。</summary>
+    public bool EndText()
+    {
+        if (EditingText is not { } editing)
+        {
+            return false;
+        }
+
+        var index = EditingIndex;
+        EditingText = null;
+        EditingIndex = null;
+
+        var text = editing with { Text = editing.Text.TrimEnd() };
+        if (text.Text.Length == 0)
+        {
+            if (index is { } emptied)
+            {
+                PushHistory();
+                _operations.RemoveAt(emptied);
+            }
+
+            return index is not null;
+        }
+
+        if (index is { } i)
+        {
+            SelectedIndex = i;
+            if (_operations[i].Text == text)
+            {
+                return false;
+            }
+
+            PushHistory();
+            _operations[i] = AnnotationOperation.CreateText(text);
+            return true;
+        }
+
         PushHistory();
-        _operations.Add(AnnotationOperation.CreateText(new AnnotationTextOperation(
-            $"s{_nextId++}", new AnnotationPoint(x, y), text.TrimEnd(), Color, FontSize)));
+        _operations.Add(AnnotationOperation.CreateText(text));
         SelectedIndex = _operations.Count - 1;
         return true;
+    }
+
+    /// <summary>颜色或大小变了：正在写的、或选中的那段文字跟着变。</summary>
+    private void RestyleText(Func<AnnotationTextOperation, AnnotationTextOperation> change)
+    {
+        if (EditingText is { } editing)
+        {
+            EditingText = change(editing);
+            return;
+        }
+
+        if (ActiveTool != AnnotationTool.Text || IsMoving || SelectedIndex is not { } i || _operations[i].Text is not { } text)
+        {
+            return;
+        }
+
+        var changed = change(text);
+        if (changed != text)
+        {
+            PushHistory();
+            _operations[i] = AnnotationOperation.CreateText(changed);
+        }
+    }
+
+    /// <summary>正在拉角上的圆点改文字大小。</summary>
+    public bool IsScaling { get; private set; }
+
+    public bool BeginScale()
+    {
+        if (Selected?.Text is null || !BeginMove())
+        {
+            return false;
+        }
+
+        IsScaling = true;
+        return true;
+    }
+
+    /// <summary>右下角拉到 (x, y)：左上角不动，字跟着放大缩小。</summary>
+    public void ScaleTo(double x, double y)
+    {
+        if (!IsScaling || SelectedIndex is not { } i || _moveOriginal?.Text is not { } text)
+        {
+            return;
+        }
+
+        var bounds = AnnotationGeometry.Bounds(_moveOriginal);
+        var factor = ((x - bounds.X) * bounds.Width + (y - bounds.Y) * bounds.Height)
+                     / (bounds.Width * bounds.Width + bounds.Height * bounds.Height);
+        var size = Math.Clamp(Math.Round(text.FontSize * factor), 10, 160);
+        _operations[i] = AnnotationOperation.CreateText(text with { FontSize = size });
+    }
+
+    public void EndScale()
+    {
+        if (!IsScaling)
+        {
+            return;
+        }
+
+        IsScaling = false;
+        IsMoving = false;
+        if (Selected?.Text == _moveOriginal?.Text)
+        {
+            _history.Pop();
+        }
+
+        _moveOriginal = null;
     }
 
     private void PushHistory() => _history.Push(new List<AnnotationOperation>(_operations));
@@ -228,9 +361,17 @@ public sealed class AnnotationSession
         ActiveTool = ActiveTool == tool ? null : tool;
     }
 
-    public void SelectColor(int index) => ColorIndex = Math.Clamp(index, 0, Palette.Count - 1);
+    public void SelectColor(int index)
+    {
+        ColorIndex = Math.Clamp(index, 0, Palette.Count - 1);
+        RestyleText(text => text with { Color = Color });
+    }
 
-    public void SelectSize(int level) => SizeLevel = Math.Clamp(level, 0, SizeLevels - 1);
+    public void SelectSize(int level)
+    {
+        SizeLevel = Math.Clamp(level, 0, SizeLevels - 1);
+        RestyleText(text => text with { FontSize = FontSize });
+    }
 
     /// <summary>开始画草稿。没有选中工具（或选的是文字、表情这类单击放置的工具）时返回 false。</summary>
     public bool Begin(double x, double y)
@@ -363,7 +504,7 @@ public sealed class AnnotationSession
                 return AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation(
                     id, AnnotationMosaicMode.Brush, Rect: null, _draftPoints.ToArray(), width, MosaicBlockSize));
 
-            // 文字不走拖动草稿，见 AddText。
+            // 文字不走拖动草稿，见 BeginText。
             default:
                 return null;
         }
@@ -444,8 +585,7 @@ public static class AnnotationGeometry
     }
 
     /// <summary>
-    /// 标注的外接矩形（含线宽）。文字按字号估算：全角字符宽 1 em、其余 0.55 em，行高 1.2 em
-    /// （与配方渲染器的行距系数一致），足够用于命中测试和选中框。
+    /// 标注的外接矩形（含线宽）。文字按真实字宽量（见 TextLayout）。
     /// </summary>
     public static AnnotationRect Bounds(AnnotationOperation op)
     {
@@ -487,8 +627,8 @@ public static class AnnotationGeometry
             {
                 var text = op.Text!;
                 var lines = text.Text.Split('\n');
-                var width = lines.Max(line => line.Sum(c => c > 0x2E80 ? 1.0 : 0.55)) * text.FontSize;
-                var height = lines.Length * text.FontSize * 1.2;
+                var width = lines.Max(line => TextLayout.Offsets(line, text.FontSize)[^1]);
+                var height = lines.Length * text.FontSize * TextLayout.LineSpacing;
                 return new AnnotationRect(text.Origin.X, text.Origin.Y, Math.Max(width, text.FontSize), height);
             }
 

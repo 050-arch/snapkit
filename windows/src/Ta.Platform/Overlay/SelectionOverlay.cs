@@ -391,7 +391,7 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         // 还在输入的文字算数：先提交再输出（点“完成”时不该丢掉刚打的字）。
-        state.TextInput?.Commit();
+        FinishText(state);
         state.Annotations.CancelDraft();
         var annotations = state.Annotations.HasOperations ? state.Annotations.Operations.ToList() : null;
         Complete(OverlayOutcome.Selected(selection, trigger, action, annotations));
@@ -400,7 +400,7 @@ public sealed class SelectionOverlay : IDisposable
     /// <summary>工具栏“截全屏”：不管选区多大，对整个屏幕执行动作。</summary>
     private void CompleteWholeScreen(OverlayState state, int action)
     {
-        state.TextInput?.Commit();
+        FinishText(state);
         state.Annotations.CancelDraft();
 
         // 标注坐标是相对选区的；输出换成全屏后要挪到原来的位置上。
@@ -427,51 +427,297 @@ public sealed class SelectionOverlay : IDisposable
         }
     }
 
-    /// <summary>在选区内局部坐标 (x, y) 打开文字输入框（snapkit M3b）。</summary>
-    private static void OpenTextInput(OverlayState state, int clientX, int clientY)
+    // ── 写字（U4）──────────────────────────────────────────────────
+
+    private const int CaretBlinkMs = 530;
+    private const int FramePad = 4;
+    private static readonly UIntPtr CaretTimer = (UIntPtr)1;
+    private static readonly Color FrameColor = Color.FromArgb(255, 0, 122, 255);
+
+    /// <summary>在点的地方开始写。点的位置对着第一行字的中间；离右边、下边太近就往里挪一点。</summary>
+    private static void StartText(OverlayState state, Native.POINT point)
     {
         var selection = state.SelectionOrEmpty;
-        var color = state.Annotations.Color;
-        var colorRef = (uint)Math.Round(color.Red * 255)
-                       | ((uint)Math.Round(color.Green * 255) << 8)
-                       | ((uint)Math.Round(color.Blue * 255) << 16);
+        var size = state.Annotations.FontSize;
+        var x = Math.Clamp(point.x - selection.Left, 0, Math.Max(0, selection.Width - size * 6));
+        var y = Math.Clamp(point.y - selection.Top - size * 0.7, 0, Math.Max(0, selection.Height - size * 1.3));
+        state.Annotations.BeginText(x, y);
+        OpenTextInput(state);
+    }
 
-        // 白色文字在白底输入框里看不见，输入时用深灰显示，提交后按所选颜色渲染。
-        if (colorRef == 0x00FFFFFF)
+    /// <summary>回去改第 index 个文字，光标放到点的地方。</summary>
+    private static bool EditText(OverlayState state, int index, Native.POINT point)
+    {
+        if (!state.Annotations.BeginEditText(index))
         {
-            colorRef = 0x00555555;
+            return false;
         }
 
-        var box = TextInputBox.Open(
-            state.Hwnd,
-            state.ScreenOriginX + clientX,
-            state.ScreenOriginY + clientY,
-            (int)Math.Round(state.Annotations.FontSize),
-            colorRef,
-            maxWidth: selection.Right - clientX);
+        OpenTextInput(state);
+        RefreshAnnotationLayer(state, exceptIndex: index);
+        var at = TextIndexAt(state, point);
+        state.TextInput!.Select(at, at);
+        return true;
+    }
 
-        // 输入框边框 1 px + 内边距 3 px：标注原点对齐到框里文字的左上角。
-        state.TextOrigin = (clientX - selection.Left + 4, clientY - selection.Top + 4);
+    private static void OpenTextInput(OverlayState state)
+    {
+        var text = state.Annotations.EditingText!;
+        var selection = state.SelectionOrEmpty;
+        var box = new TextInputBox(
+            state.Hwnd,
+            state.ScreenOriginX + selection.Left + (int)text.Origin.X,
+            state.ScreenOriginY + selection.Top + (int)text.Origin.Y,
+            (int)Math.Round(text.FontSize),
+            text.Text);
+
         state.TextInput = box;
         state.TookForeground = true;
         state.Model.IsLocked = true;
+        box.Changed += () => OnTextChanged(state);
+        box.Done += () => FinishText(state);
+        SetTimer(state.Hwnd, CaretTimer, CaretBlinkMs, IntPtr.Zero);
+        OnTextChanged(state);
+    }
 
-        box.Committed += text =>
+    private static void OnTextChanged(OverlayState state)
+    {
+        if (state.TextInput is not { IsOpen: true } box)
         {
-            state.TextInput = null;
-            if (state.Annotations.AddText(state.TextOrigin.X, state.TextOrigin.Y, text))
+            return;
+        }
+
+        state.Annotations.UpdateText(box.Text);
+        state.CaretSince = Environment.TickCount64;
+
+        // 候选框挨着组字的起点。
+        var view = TextView.Of(state)!.Value;
+        var caret = TextLayout.CaretAt(view.Text, view.Lines, view.Size,
+            view.CompositionEnd > view.CompositionStart ? view.CompositionStart : view.SelectionEnd);
+        var selection = state.SelectionOrEmpty;
+        box.PlaceCaretAt(
+            state.ScreenOriginX + selection.Left + (int)(view.Origin.X + caret.X),
+            state.ScreenOriginY + selection.Top + (int)(view.Origin.Y + caret.Y));
+        Invalidate(state);
+    }
+
+    /// <summary>写完：字留在图上（空的就算了），保持选中，可以接着拖。</summary>
+    private static void FinishText(OverlayState state)
+    {
+        if (state.TextInput is not { } box)
+        {
+            return;
+        }
+
+        // 超出选区的地方已经自动折行，照屏幕上看到的样子定下来。
+        if (TextView.Of(state, withComposition: false) is { } view)
+        {
+            state.Annotations.UpdateText(TextLayout.Join(view.Text, view.Lines));
+        }
+
+        state.TextInput = null;
+        state.TextSelectAnchor = null;
+        box.Dispose();
+        KillTimer(state.Hwnd, CaretTimer);
+        state.Annotations.EndText();
+        RefreshAnnotationLayer(state);
+        Invalidate(state);
+    }
+
+    /// <summary>正在写的文字排好版的样子，连同输入法还没上屏的字。</summary>
+    private readonly record struct TextView(
+        string Text, IReadOnlyList<TextLayout.Line> Lines, double Size, Ta.Core.Agent.AnnotationPoint Origin,
+        int SelectionStart, int SelectionEnd, int CompositionStart, int CompositionEnd)
+    {
+        public static TextView? Of(OverlayState state, bool withComposition = true)
+        {
+            if (state.TextInput is not { IsOpen: true } box || state.Annotations.EditingText is not { } editing)
             {
-                RefreshAnnotationLayer(state);
+                return null;
             }
 
-            Invalidate(state);
-        };
-        box.Cancelled += () =>
+            var text = box.Text;
+            var (start, end) = box.Selection;
+            var composing = withComposition ? box.Composition : string.Empty;
+            if (composing.Length > 0)
+            {
+                text = text[..start] + composing + text[end..];
+                end = start;
+            }
+
+            var room = Math.Max(editing.FontSize * 4, state.SelectionOrEmpty.Width - editing.Origin.X);
+            return new TextView(text, TextLayout.Wrap(text, editing.FontSize, room), editing.FontSize, editing.Origin,
+                start, end, start, start + composing.Length);
+        }
+
+        /// <summary>文字占的地方（选区内坐标）。</summary>
+        public RectangleF Bounds
         {
-            state.TextInput = null;
-            Invalidate(state);
-        };
+            get
+            {
+                var width = 0;
+                foreach (var line in Lines)
+                {
+                    width = Math.Max(width, TextLayout.Offsets(Text.Substring(line.Start, line.Length), Size)[^1]);
+                }
+
+                return new RectangleF((float)Origin.X, (float)Origin.Y,
+                    (float)Math.Max(width, Size), (float)(Lines.Count * Size * TextLayout.LineSpacing));
+            }
+        }
     }
+
+    private static int TextIndexAt(OverlayState state, Native.POINT point)
+    {
+        if (TextView.Of(state, withComposition: false) is not { } view)
+        {
+            return 0;
+        }
+
+        var selection = state.SelectionOrEmpty;
+        return TextLayout.IndexAt(view.Text, view.Lines, view.Size,
+            point.x - selection.Left - view.Origin.X, point.y - selection.Top - view.Origin.Y);
+    }
+
+    /// <summary>选中文字右下角的圆点（拉它改大小），客户区坐标。</summary>
+    private static PointF? ScaleHandle(OverlayState state)
+    {
+        if (state.Annotations.Selected is not { Text: not null } op || state.Annotations.IsDrafting)
+        {
+            return null;
+        }
+
+        var b = AnnotationGeometry.Bounds(op);
+        var selection = state.SelectionOrEmpty;
+        return new PointF(
+            (float)(selection.Left + b.X + b.Width + FramePad),
+            (float)(selection.Top + b.Y + b.Height + FramePad));
+    }
+
+    private static bool OnScaleHandle(OverlayState state, int x, int y) =>
+        ScaleHandle(state) is { } handle && Math.Abs(x - handle.X) <= 9 && Math.Abs(y - handle.Y) <= 9;
+
+    /// <summary>
+    /// 用最终出图的渲染器画一段文字，写的时候、拖的时候和存出来的一模一样。只画文字所在的一小块。
+    /// </summary>
+    private static void DrawLiveText(
+        Graphics g, OverlayState state, PixelRect selection, Ta.Core.Agent.AnnotationOperation op, int? exceptIndex)
+    {
+        if (state.TextImage?.Op != op)
+        {
+            state.TextImage?.Image.Dispose();
+            state.TextImage = RenderLiveText(state, op, exceptIndex);
+        }
+
+        if (state.TextImage is { } drawn)
+        {
+            var at = drawn.At;
+            at.Offset(selection.Left, selection.Top);
+            g.DrawImage(drawn.Image, at);
+        }
+    }
+
+    private static (Ta.Core.Agent.AnnotationOperation Op, Bitmap Image, RectangleF At)? RenderLiveText(
+        OverlayState state, Ta.Core.Agent.AnnotationOperation op, int? exceptIndex)
+    {
+        if (state.Options.AnnotationRenderer is not { } render || FrameCrop(state) is not { } crop || op.Text is not { } text)
+        {
+            return null;
+        }
+
+        var scale = state.FrameScale;
+        var b = AnnotationGeometry.Bounds(op);
+        var pad = text.FontSize / 2;
+        var left = Math.Clamp((int)Math.Floor((b.X - pad) * scale), 0, crop.Width);
+        var top = Math.Clamp((int)Math.Floor((b.Y - pad) * scale), 0, crop.Height);
+        var right = Math.Clamp((int)Math.Ceiling((b.X + b.Width + pad) * scale), 0, crop.Width);
+        var bottom = Math.Clamp((int)Math.Ceiling((b.Y + b.Height + pad) * scale), 0, crop.Height);
+        if (right <= left || bottom <= top)
+        {
+            return null;
+        }
+
+        // 底下已经画的标注也要带上，不然会被这一小块盖掉。
+        var operations = AnnotationGeometry
+            .Scale(state.Annotations.Operations.Where((_, i) => i != exceptIndex).Append(op).ToList(), scale)
+            .Select(o => AnnotationGeometry.Translate(o, -left, -top))
+            .ToList();
+        using var image = render(crop.Crop(left, top, right - left, bottom - top), operations);
+        return (op, ToolbarPainter.ToBitmap(image), new RectangleF(
+            (float)(left / scale), (float)(top / scale), (float)((right - left) / scale), (float)((bottom - top) / scale)));
+    }
+
+    /// <summary>正在写的文字：字、选中的底色、组字下划线、光标和外框。</summary>
+    private static void DrawEditing(Graphics g, OverlayState state, PixelRect selection)
+    {
+        if (TextView.Of(state) is not { } view)
+        {
+            return;
+        }
+
+        var editing = state.Annotations.EditingText!;
+        var saved = g.Save();
+        g.SetClip(new Rectangle(selection.Left, selection.Top, selection.Width, selection.Height));
+        if (view.Text.Length > 0)
+        {
+            DrawLiveText(g, state, selection, Ta.Core.Agent.AnnotationOperation.CreateText(
+                editing with { Text = TextLayout.Join(view.Text, view.Lines) }), state.Annotations.EditingIndex);
+        }
+
+        g.TranslateTransform((float)(selection.Left + view.Origin.X), (float)(selection.Top + view.Origin.Y));
+        var lineHeight = (float)(view.Size * TextLayout.LineSpacing);
+        using (var selected = new SolidBrush(Color.FromArgb(80, FrameColor)))
+        using (var underline = new Pen(ToolbarPainter.ToColor(editing.Color), 1.5f))
+        {
+            for (var row = 0; row < view.Lines.Count; row++)
+            {
+                var line = view.Lines[row];
+                var offsets = TextLayout.Offsets(view.Text.Substring(line.Start, line.Length), view.Size);
+
+                (float From, float To)? Span(int start, int end)
+                {
+                    var from = Math.Clamp(start - line.Start, 0, line.Length);
+                    var to = Math.Clamp(end - line.Start, 0, line.Length);
+                    return to > from ? (offsets[from], offsets[to]) : null;
+                }
+
+                if (Span(view.SelectionStart, view.SelectionEnd) is { } s)
+                {
+                    g.FillRectangle(selected, s.From, row * lineHeight, s.To - s.From, lineHeight);
+                }
+
+                if (Span(view.CompositionStart, view.CompositionEnd) is { } u)
+                {
+                    g.DrawLine(underline, u.From, (row + 1) * lineHeight, u.To, (row + 1) * lineHeight);
+                }
+            }
+        }
+
+        // 光标：两像素蓝色，外面一圈白，什么底色上都看得见。
+        if ((Environment.TickCount64 - state.CaretSince) / CaretBlinkMs % 2 == 0)
+        {
+            var at = TextLayout.CaretAt(view.Text, view.Lines, view.Size,
+                view.CompositionEnd > view.CompositionStart ? view.CompositionEnd : view.SelectionEnd);
+            using var halo = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
+            using var bar = new SolidBrush(FrameColor);
+            var y = (float)at.Y + lineHeight * 0.08f;
+            g.FillRectangle(halo, (float)at.X - 1, y - 1, 4, lineHeight + 2);
+            g.FillRectangle(bar, (float)at.X, y, 2, lineHeight);
+        }
+
+        g.Restore(saved);
+
+        var b = view.Bounds;
+        using var pen = new Pen(FrameColor, 1);
+        g.DrawRectangle(pen, selection.Left + b.X - FramePad, selection.Top + b.Y - FramePad,
+            b.Width + FramePad * 2, b.Height + FramePad * 2);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint milliseconds, IntPtr callback);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hwnd, UIntPtr id);
 
     /// <summary>
     /// 用宿主注入的配方渲染器把已提交的标注渲染进选区，作为标注层盖在冻结帧上。
@@ -571,6 +817,8 @@ public sealed class SelectionOverlay : IDisposable
                 state.IsFinished = true;
                 state.TextInput?.Dispose();
                 state.TextInput = null;
+                state.TextImage?.Image.Dispose();
+                state.TextImage = null;
                 state.Backdrop?.Dispose();
                 state.Backdrop = null;
                 state.MosaicPreview?.Dispose();
@@ -609,6 +857,9 @@ public sealed class SelectionOverlay : IDisposable
 
         switch (message)
         {
+            case 0x0021: // WM_MOUSEACTIVATE：点覆盖层不抢键盘，正在写的字能接着写。
+                return (IntPtr)3; // MA_NOACTIVATE
+
             case Native.WM_SETCURSOR:
                 // 低字节为命中测试码；仅当光标位于客户区时才覆盖。
                 if ((lParam.ToInt64() & 0xFFFF) == 1)
@@ -628,6 +879,20 @@ public sealed class SelectionOverlay : IDisposable
                 {
                     var origin = state.SelectionOrEmpty;
                     state.Annotations.Extend(point.x - origin.Left, point.y - origin.Top);
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                if (state.TextSelectAnchor is { } anchor && state.IsTextEditing)
+                {
+                    state.TextInput!.Select(anchor, TextIndexAt(state, point));
+                    return IntPtr.Zero;
+                }
+
+                if (state.Annotations.IsScaling)
+                {
+                    var origin = state.SelectionOrEmpty;
+                    state.Annotations.ScaleTo(point.x - FramePad - origin.Left, point.y - FramePad - origin.Top);
                     Invalidate(state);
                     return IntPtr.Zero;
                 }
@@ -666,9 +931,34 @@ public sealed class SelectionOverlay : IDisposable
             {
                 var point = LParamToPoint(lParam);
 
-                // 正在输入文字时点覆盖层任何位置 = 先提交文字，再照常处理这次点击
-                // （所以输入完直接点“完成”也不会丢字）。
-                state.TextInput?.Commit();
+                // 正在写字：点颜色和大小只改样子；点字里面挪光标；点别处先收尾，所以写完直接点“完成”也不丢字。
+                if (state.IsTextEditing && state.OptionsBar?.Contains(point.x, point.y) != true)
+                {
+                    var onToolbar = state.Toolbar?.HitTest(point.x, point.y) is >= 0;
+                    var inside = state.SelectionOrEmpty;
+                    var area = TextView.Of(state)!.Value.Bounds;
+                    area.Offset(inside.Left, inside.Top);
+                    if (!onToolbar && area.Contains(point.x, point.y))
+                    {
+                        var at = TextIndexAt(state, point);
+                        state.TextInput!.Select(at, at);
+                        state.TextSelectAnchor = at;
+                        Native.SetCapture(hwnd);
+                        state.IsCapturingMouse = true;
+                        return IntPtr.Zero;
+                    }
+
+                    var wasEmpty = string.IsNullOrWhiteSpace(state.TextInput!.Text);
+                    FinishText(state);
+
+                    // 点空白处只是收尾，不再冒出一个新的；边框和圆点照常能拖，别的标注照常能点。
+                    if (!wasEmpty && !onToolbar && inside.Contains(point.x, point.y)
+                        && !OnScaleHandle(state, point.x, point.y)
+                        && state.Annotations.HitTest(point.x - inside.Left, point.y - inside.Top) is null)
+                    {
+                        return IntPtr.Zero;
+                    }
+                }
 
                 if (state.Toolbar?.HitTest(point.x, point.y) is >= 0 and var hit)
                 {
@@ -721,7 +1011,17 @@ public sealed class SelectionOverlay : IDisposable
                         }
                     }
 
+                    RefreshAnnotationLayer(state, exceptIndex: state.Annotations.EditingIndex);
+                    OnTextChanged(state);
                     Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                if (OnScaleHandle(state, point.x, point.y) && state.Annotations.BeginScale())
+                {
+                    RefreshAnnotationLayer(state, exceptIndex: state.Annotations.SelectedIndex);
+                    Native.SetCapture(hwnd);
+                    state.IsCapturingMouse = true;
                     return IntPtr.Zero;
                 }
 
@@ -736,7 +1036,7 @@ public sealed class SelectionOverlay : IDisposable
                     var hitIndex = annotations.HitTest(localX, localY);
 
                     // 1. 按在已选中的标注上：拖动它（无论当前是什么工具）。
-                    // 2. 选着文字工具：在点击处打开输入框。
+                    // 2. 选着文字工具：点在字上是拖它（没拖就松手 = 改它），点空白处开始写。
                     // 3. 选着其他工具：开始画新的一笔（选区随即锁定，对标微信）。
                     // 4. 没选工具：点中标注就选中并拖动，点空白处取消选中。
                     if (annotations.SelectedIndex is { } selected && hitIndex == selected)
@@ -747,8 +1047,14 @@ public sealed class SelectionOverlay : IDisposable
 
                     if (annotations.ActiveTool == AnnotationTool.Text)
                     {
-                        annotations.Select(null);
-                        OpenTextInput(state, point.x, point.y);
+                        if (hitIndex is { } textIndex && annotations.Operations[textIndex].Text is not null)
+                        {
+                            annotations.Select(textIndex);
+                            BeginMoveSelected(state, point);
+                            return IntPtr.Zero;
+                        }
+
+                        StartText(state, point);
                         Invalidate(state);
                         return IntPtr.Zero;
                     }
@@ -818,6 +1124,20 @@ public sealed class SelectionOverlay : IDisposable
 
                 var point = LParamToPoint(lParam);
 
+                if (state.TextSelectAnchor is not null)
+                {
+                    state.TextSelectAnchor = null;
+                    return IntPtr.Zero;
+                }
+
+                if (state.Annotations.IsScaling)
+                {
+                    state.Annotations.EndScale();
+                    RefreshAnnotationLayer(state);
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
                 if (state.Annotations.IsDrafting)
                 {
                     var origin = state.SelectionOrEmpty;
@@ -832,8 +1152,18 @@ public sealed class SelectionOverlay : IDisposable
 
                 if (state.Annotations.IsMoving)
                 {
-                    state.Annotations.EndMove(point.x - state.MoveStart.x, point.y - state.MoveStart.y);
+                    var dx = point.x - state.MoveStart.x;
+                    var dy = point.y - state.MoveStart.y;
+
+                    // 拿着文字工具点一下字（手抖两三个像素不算拖）= 改它。
+                    var clicked = state.Annotations.ActiveTool == AnnotationTool.Text && Math.Abs(dx) <= 3 && Math.Abs(dy) <= 3;
+                    state.Annotations.EndMove(clicked ? 0 : dx, clicked ? 0 : dy);
                     RefreshAnnotationLayer(state);
+                    if (clicked && state.Annotations.SelectedIndex is { } editIndex)
+                    {
+                        EditText(state, editIndex, point);
+                    }
+
                     Invalidate(state);
                     return IntPtr.Zero;
                 }
@@ -859,6 +1189,15 @@ public sealed class SelectionOverlay : IDisposable
                 // 双击在某个标注上时也不完成（那是在点选/拖动标注）。
                 var point = LParamToPoint(lParam);
                 var selectionRect = state.SelectionOrEmpty;
+
+                // 双击写好的字 = 改它。
+                if (!state.IsTextEditing && state.Annotations.ActiveTool is null
+                    && state.Annotations.HitTest(point.x - selectionRect.Left, point.y - selectionRect.Top) is { } textHit
+                    && EditText(state, textHit, point))
+                {
+                    return IntPtr.Zero;
+                }
+
                 if (state.Annotations.ActiveTool is null
                     && model.Phase == SelectionPhase.Selected
                     && selectionRect.Contains(point.x, point.y)
@@ -883,13 +1222,21 @@ public sealed class SelectionOverlay : IDisposable
 
                 if (state.IsTextEditing)
                 {
-                    state.TextInput!.Cancel();
+                    FinishText(state);
                     return IntPtr.Zero;
                 }
 
                 if (state.Annotations.IsDrafting)
                 {
                     state.Annotations.CancelDraft();
+                    Invalidate(state);
+                    return IntPtr.Zero;
+                }
+
+                if (state.Annotations.IsScaling)
+                {
+                    state.Annotations.EndScale();
+                    RefreshAnnotationLayer(state);
                     Invalidate(state);
                     return IntPtr.Zero;
                 }
@@ -914,6 +1261,10 @@ public sealed class SelectionOverlay : IDisposable
 
                 return IntPtr.Zero;
             }
+
+            case 0x0113: // WM_TIMER：光标闪
+                Invalidate(state);
+                return IntPtr.Zero;
 
             case Native.WM_KEYDOWN:
                 // 覆盖层通常收不到按键（窗口未激活），此分支是兜底；正常路径由键盘钩子处理。
@@ -1006,6 +1357,11 @@ public sealed class SelectionOverlay : IDisposable
         // 标注相关光标（snapkit M3b）：可拖动的标注上是移动光标；文字工具是 I 形；其他工具是十字。
         var annotations = state.Annotations;
         var selection = state.SelectionOrEmpty;
+        if (annotations.IsScaling || OnScaleHandle(state, cursor.x, cursor.y))
+        {
+            return Native.IDC_SIZENWSE;
+        }
+
         if (annotations.IsMoving)
         {
             return Native.IDC_SIZEALL;
@@ -1081,6 +1437,17 @@ public sealed class SelectionOverlay : IDisposable
                     {
                         DrawDraft(graphics, state, selection, draft);
                     }
+                    else if (state.IsTextEditing)
+                    {
+                        DrawEditing(graphics, state, selection);
+                    }
+                    else if (state.Annotations.IsMoving && state.Annotations.Selected is { Text: not null } movingText)
+                    {
+                        var saved = graphics.Save();
+                        graphics.SetClip(new Rectangle(selection.Left, selection.Top, selection.Width, selection.Height));
+                        DrawLiveText(graphics, state, selection, movingText, state.Annotations.SelectedIndex);
+                        graphics.Restore(saved);
+                    }
                     else if (state.Annotations.IsMoving && state.Annotations.Selected is { } moving)
                     {
                         DrawDraft(graphics, state, selection, moving);
@@ -1089,6 +1456,12 @@ public sealed class SelectionOverlay : IDisposable
                     if (state.Annotations.Selected is { } selectedAnnotation && !state.Annotations.IsDrafting)
                     {
                         DrawAnnotationSelection(graphics, selection, selectedAnnotation);
+                        if (ScaleHandle(state) is { } handle)
+                        {
+                            using var dot = new SolidBrush(FrameColor);
+                            graphics.FillEllipse(Brushes.White, handle.X - 6, handle.Y - 6, 12, 12);
+                            graphics.FillEllipse(dot, handle.X - 4, handle.Y - 4, 8, 8);
+                        }
                     }
 
                     // 锁定后（已开始标注）不再显示拉伸手柄。
@@ -1203,21 +1576,6 @@ public sealed class SelectionOverlay : IDisposable
                     {
                         g.DrawImage(image,
                             (float)(sticker.Center.X - size / 2.0), (float)(sticker.Center.Y - size / 2.0), size, size);
-                    }
-
-                    break;
-                }
-
-                case Ta.Core.Agent.AnnotationOperationType.Text:
-                {
-                    var text = draft.Text!;
-                    using var font = new Font("Microsoft YaHei", (float)text.FontSize, FontStyle.Regular, GraphicsUnit.Pixel);
-                    using var brush = new SolidBrush(ToolbarPainter.ToColor(text.Color));
-                    var lineHeight = (float)(text.FontSize * 1.2);
-                    var lines = text.Text.Split('\n');
-                    for (var i = 0; i < lines.Length; i++)
-                    {
-                        g.DrawString(lines[i], font, brush, (float)text.Origin.X, (float)text.Origin.Y + i * lineHeight);
                     }
 
                     break;

@@ -46,6 +46,32 @@ public sealed class AnnotationRendererTextTests
         Assert.True(inked > 300, $"中文字形墨迹像素 = {inked}");
     }
 
+    [Theory]
+    [InlineData("口")]
+    [InlineData("O")]
+    public void 字里封闭的空心不会被涂实(string hollow)
+    {
+        using var source = TestImages.Solid(120, 120, 255, 255, 255);
+        using var rendered = Renderer.Render(source, null, [AnnotationOperation.CreateText(
+            new AnnotationTextOperation("t", new AnnotationPoint(10, 10), hollow, AnnotationColor.Red_, 60))]);
+
+        // 有墨迹，且墨迹外框正中间还是白的。
+        var inked = new List<(int X, int Y)>();
+        for (var y = 0; y < rendered.Height; y++)
+        {
+            for (var x = 0; x < rendered.Width; x++)
+            {
+                if (TestImages.Pixel(rendered, x, y).Item2 < 120)
+                {
+                    inked.Add((x, y));
+                }
+            }
+        }
+
+        var center = ((inked.Min(p => p.X) + inked.Max(p => p.X)) / 2, (inked.Min(p => p.Y) + inked.Max(p => p.Y)) / 2);
+        Assert.Equal((255, 255, 255), TestImages.Pixel(rendered, center.Item1, center.Item2));
+    }
+
     [Fact]
     public void 基线在origin加字号处_不翻转()
     {

@@ -172,6 +172,42 @@ public sealed class GlobalHotKeyManager : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>
+    /// snapkit：改一个快捷键并立刻注册。成功返回 null；重复或被别的程序占用时返回原因，原来的键保持不变。
+    /// 必须在消息宿主所在的线程上调用。
+    /// </summary>
+    public string? TryChange(GlobalHotKeyAction action, HotKeyShortcut shortcut)
+    {
+        var before = _preferences.ShortcutFor(action);
+        string? failure = null;
+        void OnFailed(object? sender, HotKeyRegistrationFailedEventArgs e) => failure = e.Message;
+
+        RegistrationFailed += OnFailed;
+        try
+        {
+            _preferences.Save(shortcut, action);
+        }
+        catch (HotKeyDuplicateException error)
+        {
+            return error.Message;
+        }
+        finally
+        {
+            RegistrationFailed -= OnFailed;
+        }
+
+        // 启动时就没注册成功过的话没有“上一组”可回滚，这里自己还原。
+        if (failure is not null && _preferences.ShortcutFor(action).Identity != before.Identity)
+        {
+            _preferences.ReplaceAll(new Dictionary<GlobalHotKeyAction, HotKeyShortcut> { [action] = before }, notify: false);
+        }
+
+        return failure;
+    }
+
+    /// <summary>snapkit：暂时放开全部快捷键（用户正在录新的键），用 <see cref="ReloadFromPreferences"/> 恢复。</summary>
+    public void Pause() => _registrar.UnregisterAll();
+
     private void RegisterShortcuts(IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut> shortcuts)
     {
         foreach (var action in GlobalHotKeyActions.All)

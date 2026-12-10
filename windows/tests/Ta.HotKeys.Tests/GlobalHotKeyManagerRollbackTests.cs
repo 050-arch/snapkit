@@ -1,4 +1,4 @@
-﻿using Ta.HotKeys;
+using Ta.HotKeys;
 
 namespace Ta.HotKeys.Tests;
 
@@ -90,6 +90,43 @@ public sealed class GlobalHotKeyManagerRollbackTests
         // ④ 六个热键重新注册成功：首批 6 + 重载 2（含失败的）+ 恢复 6。
         Assert.Equal(14, registrar.RegisterCalls.Count);
         Assert.Equal(6, registrar.RegisteredIds.Count);
+    }
+
+    [Fact]
+    public void 改一个键_成功就生效_失败就保持原样并说明原因()
+    {
+        var (manager, preferences, registrar) = CreateManager();
+        manager.Register(_ => { });
+        var key = new HotKeyShortcut(0x73, HotKeyModifiers.Control, "F4");
+
+        Assert.Null(manager.TryChange(GlobalHotKeyAction.InteractiveCapture, key));
+        Assert.Equal(key, manager.ActiveShortcuts[GlobalHotKeyAction.InteractiveCapture]);
+
+        registrar.PlannedFailures[registrar.RegisterCalls.Count + 1] = new HotKeyRegistrationException(
+            GlobalHotKeyAction.InteractiveCapture, ConflictErrorCode, isConflict: true);
+        Assert.NotNull(manager.TryChange(
+            GlobalHotKeyAction.InteractiveCapture, new HotKeyShortcut(0x74, HotKeyModifiers.Control, "F5")));
+        Assert.Equal(key, preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture));
+
+        Assert.NotNull(manager.TryChange(GlobalHotKeyAction.PinCapture, key));
+    }
+
+    [Fact]
+    public void 启动时就没注册上_改成另一个被占的键_不会把坏的留下()
+    {
+        var (manager, preferences, registrar) = CreateManager();
+        var before = preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture);
+        for (var call = 1; call <= 3; call++)
+        {
+            registrar.PlannedFailures[call] = new HotKeyRegistrationException(
+                GlobalHotKeyAction.InteractiveCapture, ConflictErrorCode, isConflict: true);
+        }
+
+        Assert.Throws<HotKeyRegistrationException>(() => manager.Register(_ => { }));
+        Assert.NotNull(manager.TryChange(
+            GlobalHotKeyAction.InteractiveCapture, new HotKeyShortcut(0x74, HotKeyModifiers.Control, "F5")));
+
+        Assert.Equal(before.Identity, preferences.ShortcutFor(GlobalHotKeyAction.InteractiveCapture).Identity);
     }
 
     [Fact]

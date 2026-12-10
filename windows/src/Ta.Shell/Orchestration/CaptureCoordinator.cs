@@ -424,15 +424,55 @@ public sealed class CaptureCoordinator
     // 长截图。对应 Mac 版 startLongCapture（:820-907）
     // ─────────────────────────────────────────────────────────────────────────
 
-    private async Task<CaptureOutcome> StartLongCaptureAsync(CancellationToken cancellationToken)
+    private Task<CaptureOutcome> StartLongCaptureAsync(CancellationToken cancellationToken)
     {
-        if (_longSession is null)
+        if (_longSession is not { } session)
         {
             Show(ResultBarKind.Failure, "长截图不可用",
                 "长截图会话尚未接入（子系统仍在开发中）", autoHide: false);
-            return CaptureOutcome.Failed("长截图不可用");
+            return Task.FromResult(CaptureOutcome.Failed("长截图不可用"));
         }
 
+        return StartOnSelectionAsync(
+            "长截图", (selection, jobId, token) => RunLongSessionAsync(session, selection, jobId, token), cancellationToken);
+    }
+
+    /// <summary>snapkit 主界面的“录屏”：框选后直接开始录。</summary>
+    public Task<CaptureOutcome> StartRecordingAsync(CancellationToken cancellationToken = default)
+    {
+        if (_recording is not { IsRecording: false } session)
+        {
+            _recording?.RequestFinish();
+            return Task.FromResult(CaptureOutcome.Completed("正在结束录屏"));
+        }
+
+        return StartOnSelectionAsync(
+            "录屏", (selection, _, token) => RunRecordingAsync(session, selection, token), cancellationToken);
+    }
+
+    /// <summary>snapkit 主界面的“截全屏”：不用框选，鼠标所在的屏幕直接复制。</summary>
+    public async Task<CaptureOutcome> CaptureFullScreenAsync(CancellationToken cancellationToken = default)
+    {
+        CancelActiveJob();
+        if (ResolveOverlay().PrepareStartContext() is not { } context)
+        {
+            Show(ResultBarKind.Failure, "找不到显示器", "请检查显示设置后重试", autoHide: false);
+            return CaptureOutcome.Failed("找不到显示器");
+        }
+
+        var ticket = CaptureTicket();
+        var image = await _captureOnBackground(context.Display.Id, context.Display.PixelScale);
+        return await _router.ExecuteAsync(
+            new CaptureActionRouter.ActionRequest(CaptureQuickAction.CopyImage, image, default, ticket, jobIsLatest: true),
+            cancellationToken);
+    }
+
+    /// <summary>让用户框一块区域（不显示工具栏），框完直接执行 <paramref name="run"/>。</summary>
+    private async Task<CaptureOutcome> StartOnSelectionAsync(
+        string name,
+        Func<CaptureSelection, int, CancellationToken, Task<CaptureOutcome>> run,
+        CancellationToken cancellationToken)
+    {
         CancelActiveJob();
 
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -454,7 +494,7 @@ public sealed class CaptureCoordinator
                         ?? throw new InvalidOperationException("找不到显示器"),
                         frozenDisplayImage: null,
 
-                        // 长截图不显示操作栏 —— 对应 Mac 版 :825-827。
+                        // 不显示操作栏 —— 对应 Mac 版 :825-827。
                         showsActionToolbar: false),
                     linked.Token);
             }
@@ -481,7 +521,7 @@ public sealed class CaptureCoordinator
                 BackingScaleFactor = display?.PixelScale ?? 1,
             };
 
-            return await RunLongSessionAsync(_longSession, selection, jobId, linked.Token);
+            return await run(selection, jobId, linked.Token);
         }
         catch (OperationCanceledException)
         {
@@ -491,8 +531,8 @@ public sealed class CaptureCoordinator
         catch (Exception error)
         {
             Program.Log($"截图主链异常: {error.Message}");
-            Show(ResultBarKind.Failure, "长截图失败", error.Message, autoHide: false);
-            return CaptureOutcome.Failed("长截图失败");
+            Show(ResultBarKind.Failure, $"{name}失败", error.Message, autoHide: false);
+            return CaptureOutcome.Failed($"{name}失败");
         }
         finally
         {

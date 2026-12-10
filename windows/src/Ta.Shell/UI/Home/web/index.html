@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://shots.snapkit; media-src https://videos.snapkit; style-src 'self' 'unsafe-inline'">
+<title>snapkit</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>snapkit</div>
+  <nav aria-label="主导航">
+    <button data-page="home">截图</button>
+    <button data-page="what">能做什么</button>
+    <button data-page="settings">设置</button>
+  </nav>
+  <label class="search" id="searchBox"><svg class="i"><use href="#i-search"/></svg><input id="search" type="search" placeholder="搜截图里的字" aria-label="搜截图里的字"></label>
+  <div class="shoot">
+    <button id="shoot">截图<kbd>Alt A</kbd></button>
+    <button id="shootMore" aria-label="其他截法" aria-haspopup="menu" aria-expanded="false"><svg class="i"><use href="#i-down"/></svg></button>
+    <div class="menu" id="shootMenu" role="menu" hidden>
+      <button role="menuitem" data-capture="interactive"><svg class="i"><use href="#i-crop"/></svg>框一块<small>Alt A</small></button>
+      <button role="menuitem" data-capture="fullscreen"><svg class="i"><use href="#i-screen"/></svg>截全屏</button>
+      <button role="menuitem" data-capture="long"><svg class="i"><use href="#i-long"/></svg>长截图</button>
+      <button role="menuitem" data-capture="record"><svg class="i"><use href="#i-rec"/></svg>录屏</button>
+    </div>
+  </div>
+</header>
+<main id="main"></main>
+<div id="toast" role="status"></div>
+<dialog id="dialog"></dialog>
+<svg hidden>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 5h18v12H3zM12 17v3M8 20h8"/></symbol>
+  <symbol id="i-long" viewBox="0 0 24 24"><path d="M7 3h10v18H7zM12 8v8M9 13l3 3 3-3"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM12 9.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 1 0 0-5z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 7l3 3"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 10h8M12 10v6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></symbol>
+  <symbol id="i-tr" viewBox="0 0 24 24"><path d="M4 5h9M8.500 3v2M6 5c.5 4 3 7 6 8M11 5c-.5 4-3 7-7 9M12.500 20l4-9 4 9M14 17h5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 16v4M17 18h4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-rect" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/></symbol>
+  <symbol id="i-oval" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="7"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 19L19 5M10 5h9v9"/></symbol>
+  <symbol id="i-mosaic" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></symbol>
+  <symbol id="i-type" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM8.500 14.500c2 2.500 5 2.500 7 0M9 9.500h.01M15 9.500h.01"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 9h-3"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+</svg>
+<script src="app.js"></script>
+</body>
+</html>

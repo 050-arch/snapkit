@@ -73,6 +73,9 @@ Text recognition (ocr-models\) uses PaddleOCR PP-OCRv6 models (Apache License 2.
 https://github.com/PaddlePaddle/PaddleOCR) in the ONNX conversion published by RapidOCR
 (Apache License 2.0, https://github.com/RapidAI/RapidOCR), run with ONNX Runtime
 (MIT License, Copyright (c) Microsoft Corporation, https://github.com/microsoft/onnxruntime).
+
+The main window uses the Microsoft Edge WebView2 SDK (BSD-style license,
+Copyright (C) Microsoft Corporation, https://aka.ms/webview2).
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'NOTICE.txt')
 
 @"
@@ -96,15 +99,16 @@ snapkit $version 使用说明（Windows 10 2004 以上 / Windows 11，64 位）
   提取文字  在本机识别，不上传。
   翻译、AI 识图  要先在 设置 -> AI 模型 里填自己的 API Key。
 
-  点托盘图标，能看到最近的截图和录屏。
+  点托盘图标打开主界面：截过的图和录过的屏都在那里，可以再复制、取字、翻译，还能搜图里的字。
 
 三、文件在哪
-  自动保存的截图  图片\snapkit\最近截图（只留最近 200 张，可在 设置 -> 常规 关掉）
+  自动保存的截图  图片\snapkit\最近截图
   录屏            视频\snapkit
+                  想换地方：主界面 -> 设置 -> 文件存在哪
   设置和日志      %LOCALAPPDATA%\snapkit（API Key 加密保存，只有本机本账户能解开）
 
 四、不想用了
-  snapkit 默认开机自动启动，可在 设置 -> 常规 关掉。
+  snapkit 默认开机自动启动，可在 主界面 -> 设置 关掉。
   卸载：先关掉开机自动启动，再从托盘退出，删掉这个文件夹。
 
 ta.exe 是给 AI Agent 和脚本用的命令行工具，平时不用管。

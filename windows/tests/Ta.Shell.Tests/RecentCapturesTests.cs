@@ -1,15 +1,13 @@
-using System.Drawing;
 using Ta.Core.Capture;
 using Ta.Core.Imaging;
 using Ta.Shell.Fakes;
 using Ta.Shell.Models;
 using Ta.Shell.Orchestration;
 using Ta.Shell.Platform;
-using Ta.Shell.UI;
 
 namespace Ta.Shell.Tests;
 
-/// <summary>snapkit：托盘面板“最近”区 —— 截图历史的存取、排序和面板布局。</summary>
+/// <summary>snapkit：截图历史的存取和排序。</summary>
 public sealed class RecentCapturesTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"snapkit-recent-{Guid.NewGuid():N}");
@@ -77,7 +75,7 @@ public sealed class RecentCapturesTests : IDisposable
         Touch(videos, "说明.txt", t.AddMinutes(9));
         Touch(history, "旧的.png", t.AddDays(-3));
 
-        var latest = CaptureHistory.Latest(3, new[] { shots, history }, videos);
+        var latest = CaptureHistory.Latest(3, shots, history, videos);
 
         Assert.Equal(
             new[] { "snapkit 录屏 20261128-090500.mp4", "snapkit 截图 20261128-090300.png", "snapkit-20261128-090000.png" },
@@ -90,7 +88,7 @@ public sealed class RecentCapturesTests : IDisposable
     [Fact]
     public void 最近列表_文件夹还不存在时为空()
     {
-        Assert.Empty(CaptureHistory.Latest(3, new[] { Dir("没有") }, Dir("也没有")));
+        Assert.Empty(CaptureHistory.Latest(3, Dir("没有"), Dir("也没有")));
     }
 
     [Fact]
@@ -129,55 +127,4 @@ public sealed class RecentCapturesTests : IDisposable
     private static CaptureActionRouter.ActionRequest Request(CaptureQuickAction action) =>
         new(action, new RgbaBitmap(40, 30), new CaptureSelection { GlobalRect = new RectD(0, 0, 40, 30) },
             new ClipboardCommitPolicy.ClipboardCommitTicket(0), jobIsLatest: true, jobId: 1);
-
-    // ── 面板布局 ───────────────────────────────────────────────────────────
-
-    [Fact]
-    public void 最近区在头部和截图入口之间_面板高度包住底栏()
-    {
-        var firstRow = MenuBarLayout.RecentRowRect(0);
-        var lastRow = MenuBarLayout.RecentRowRect(MenuBarLayout.RecentRowCount - 1);
-
-        Assert.True(firstRow.Top > MenuBarLayout.HeaderHeight);
-        Assert.True(lastRow.Bottom <= MenuBarLayout.EntryListTop);
-        Assert.True(MenuBarLayout.EntryRect(0).Top >= MenuBarLayout.RecentSectionTop + MenuBarLayout.RecentSectionHeight);
-        Assert.Equal(MenuBarLayout.FooterTop(MenuBarLayout.BuildEntries().Count) + MenuBarLayout.FooterHeight,
-            MenuBarLayout.Height);
-    }
-
-    [Fact]
-    public void 最近区命中_整行打开_行尾文件夹_标题行两个文件夹链接()
-    {
-        var row = MenuBarLayout.RecentRowRect(1);
-        var reveal = MenuBarLayout.RecentRevealRect(1);
-
-        Assert.Equal(new RecentHit(RecentHitKind.Open, 1),
-            MenuBarLayout.HitTestRecent(3, Point.Round(new PointF(row.X + 20, row.Y + 10))));
-        Assert.Equal(new RecentHit(RecentHitKind.Reveal, 1),
-            MenuBarLayout.HitTestRecent(3, Point.Round(new PointF(reveal.X + (reveal.Width / 2), reveal.Y + 10))));
-        Assert.Equal(RecentHitKind.ScreenshotFolder,
-            MenuBarLayout.HitTestRecent(0, Center(MenuBarLayout.RecentFolderLinkRect(0))).Kind);
-        Assert.Equal(RecentHitKind.RecordingFolder,
-            MenuBarLayout.HitTestRecent(0, Center(MenuBarLayout.RecentFolderLinkRect(1))).Kind);
-
-        // 只有一条时，第二行是空的，点了不算。
-        Assert.Equal(RecentHitKind.None,
-            MenuBarLayout.HitTestRecent(1, Point.Round(new PointF(row.X + 20, row.Y + 10))).Kind);
-    }
-
-    [Fact]
-    public void 时间和大小的写法()
-    {
-        var now = new DateTime(2026, 11, 28, 20, 0, 0);
-
-        Assert.Equal("今天 19:37", MenuBarLayout.FormatWhen(new DateTime(2026, 11, 28, 19, 37, 0), now));
-        Assert.Equal("昨天 08:05", MenuBarLayout.FormatWhen(new DateTime(2026, 11, 27, 8, 5, 0), now));
-        Assert.Equal("11月3日 10:02", MenuBarLayout.FormatWhen(new DateTime(2026, 11, 3, 10, 2, 0), now));
-        Assert.Equal("2025年12月1日", MenuBarLayout.FormatWhen(new DateTime(2025, 12, 1, 10, 2, 0), now));
-        Assert.Equal("860 KB", MenuBarLayout.FormatSize(860 * 1024));
-        Assert.Equal("23.8 MB", MenuBarLayout.FormatSize(24_956_108));
-    }
-
-    private static Point Center(RectangleF rect) =>
-        Point.Round(new PointF(rect.X + (rect.Width / 2), rect.Y + (rect.Height / 2)));
 }

@@ -3,39 +3,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using Ta.Shell.Models;
-using Ta.HotKeys;
 
 namespace Ta.Shell.UI;
 
 /// <summary>
-/// 托盘图标 + 菜单栏 popover 宿主。
-///
-/// 对应 Mac 版 <c>MenuBarController</c>（MenuBarController.swift, 59 行）
-/// + <c>MenuBarContentView</c>（212 行）。
-///
-/// # 方案选择：自定义弹出面板，而不是 TrackPopupMenu
-///
-/// Windows 上有两条路：
-///   · <c>TrackPopupMenu</c>（系统菜单）—— 一行代码搞定，但只能显示单行文字。
-///     Mac 版 popover 每个入口都是「标题 + 副标题 + 图标 + 键面」四要素，
-///     系统菜单表达不了，移植参考文档 §5.8 的视觉规格也就无从谈起。
-///   · <b>自绘弹出面板</b>（本实现）—— 一个 WS_EX_NOACTIVATE 的逐像素 alpha
-///     窗口，可完全复刻 326×574 的布局。
-///
-/// 因此主路径用自绘面板；<c>TrackPopupMenu</c> 保留为右键<b>降级菜单</b>
-/// （自绘面板创建失败时仍能点开截图入口），
-/// 这样托盘在最坏情况下依然可用。
-///
-/// # 与 Mac 版的属性对照
-///
-/// | Mac 版（MenuBarController.swift） | 本实现 |
-/// |---|---|
-/// | <c>NSStatusBar.system.statusItem</c> | <c>Shell_NotifyIcon</c> |
-/// | 图标 19×19（:20） | 16×16 SM_CXSMICON 系统小图标 |
-/// | <c>popover.behavior = .transient</c>（:32） | 点击面板外 / 失焦即收起 |
-/// | <c>popover.animates = true</c>（:33） | 位置淡入（分层 alpha 渐显） |
-/// | <c>contentSize = 326×574</c>（:34） | <see cref="MenuBarLayout.Width"/>/<c>Height</c> |
-/// | <c>taMenuBarShouldClose</c> 通知（:39-44） | <see cref="ClosePopover"/> 直接调用 |
+/// 托盘图标：左键打开主界面，右键弹菜单。
+/// 上游在这里有一个仿 macOS 的自绘面板，snapkit 用主界面（<see cref="Home.HomeWindow"/>）代替了它。
 /// </summary>
 public sealed class TrayIconHost : IDisposable
 {
@@ -44,57 +17,19 @@ public sealed class TrayIconHost : IDisposable
 
     private IntPtr _hwnd;
     private IntPtr _icon;
-    private LayeredSurfaceWindow? _popover;
     private WndProcDelegate? _wndProc;
     private ushort _classAtom;
     private bool _disposed;
 
-    /// <summary>点击某个截图入口。</summary>
+    /// <summary>打开主界面。参数是哪一页：home / settings。</summary>
+    public event Action<string>? HomeRequested;
+
     public event Action<CaptureMode>? CaptureRequested;
 
-    /// <summary>钉图管理动作。id 见 <see cref="MenuBarLayout.BuildPinActions"/>。</summary>
+    /// <summary>钉图管理动作，id 见 <see cref="Orchestration.AppModel.HandlePinAction"/>。</summary>
     public event Action<string>? PinActionRequested;
 
-    /// <summary>底栏动作。id 见 <see cref="MenuBarLayout.BuildFooterActions"/>。</summary>
-    public event Action<string>? FooterActionRequested;
-
-    /// <summary>popover 打开/关闭（供应用层同步自身窗口可见性）。</summary>
-    public event Action<bool>? PopoverVisibilityChanged;
-
-    /// <summary>snapkit：“最近”区的数据来源，每次打开面板时取一次。</summary>
-    public Func<IReadOnlyList<Platform.RecentCapture>>? RecentProvider { get; set; }
-
-    private IReadOnlyList<Platform.RecentCapture> _recent = Array.Empty<Platform.RecentCapture>();
-    private int _hoveredRecent = -1;
-    private bool _hoveredReveal;
-
-    public bool IsPopoverOpen => _popover?.IsVisible ?? false;
-
-    /// <summary>popover 的窗口句柄；尚未创建时为 <see cref="IntPtr.Zero"/>。</summary>
-    public IntPtr PopoverHandle => _popover?.Handle ?? IntPtr.Zero;
-
-    /// <summary>
-    /// 截图期间隐藏 popover。
-    /// 对应任务书 E 项的第一道防线（见 <c>Platform.AppWindowVisibility</c> 的类注释）。
-    /// </summary>
-    public void HideForCapture()
-    {
-        ClosePopover();
-    }
-
-    /// <summary>截图结束后恢复。</summary>
-    public void RestoreAfterCapture()
-    {
-        // popover 是用户按需打开的临时面板，截图结束后**不**自动重开 ——
-        // 对应 Mac 版 .transient 的语义：会话结束就是结束了。
-        // 这里保留方法是为了与 IAppWindowVisibility 的成对契约一致。
-    }
-
-    /// <summary>把 popover 永久排除出屏幕捕获（第二道防线）。</summary>
-    public void ExcludePopoverFromCapture() => _popover?.ExcludeFromCapture();
-
-    /// <summary>恢复 popover 参与屏幕捕获。</summary>
-    public void IncludePopoverInCapture() => _popover?.IncludeInCapture();
+    public event Action? QuitRequested;
 
     /// <summary>
     /// 安装托盘图标。<b>必须在将运行消息循环的 STA 线程上调用</b>
@@ -135,11 +70,9 @@ public sealed class TrayIconHost : IDisposable
         }
     }
 
-    /// <summary>更新状态文本（托盘气泡提示 + popover 头部）。</summary>
+    /// <summary>更新鼠标停在图标上时的提示。</summary>
     public void SetStatusText(string statusText)
     {
-        _statusText = statusText;
-
         if (_hwnd == IntPtr.Zero)
         {
             return;
@@ -155,255 +88,28 @@ public sealed class TrayIconHost : IDisposable
         };
 
         TrayInterop.Shell_NotifyIconW(TrayInterop.NIM_MODIFY, ref data);
-
-        // popover 开着时同步刷新头部文字。
-        if (IsPopoverOpen)
-        {
-            RenderPopover();
-        }
     }
 
-    private string _statusText = "本地识别就绪";
-
-    /// <summary>刷新快捷键显示（用户改绑后调用）。</summary>
-    public void SetShortcuts(IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut>? shortcuts)
+    private void ShowMenu()
     {
-        _shortcuts = shortcuts;
-
-        if (IsPopoverOpen)
+        (string Label, Action Run)?[] items =
         {
-            RenderPopover();
-        }
-    }
+            ("截图", () => CaptureRequested?.Invoke(CaptureMode.Interactive)),
+            ("取字", () => CaptureRequested?.Invoke(CaptureMode.Intelligent)),
+            ("翻译", () => CaptureRequested?.Invoke(CaptureMode.Translation)),
+            ("长截图", () => CaptureRequested?.Invoke(CaptureMode.Long)),
+            null,
+            ("钉住剪贴板里的图", () => PinActionRequested?.Invoke("pin-clipboard")),
+            ("隐藏全部钉图", () => PinActionRequested?.Invoke("hide-all")),
+            ("显示全部钉图", () => PinActionRequested?.Invoke("show-all")),
+            ("恢复刚关掉的钉图", () => PinActionRequested?.Invoke("restore-last")),
+            ("让钉图能点", () => PinActionRequested?.Invoke("restore-interaction")),
+            null,
+            ("打开 snapkit", () => HomeRequested?.Invoke("home")),
+            ("设置", () => HomeRequested?.Invoke("settings")),
+            ("退出", () => QuitRequested?.Invoke()),
+        };
 
-    private IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut>? _shortcuts;
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // popover
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// <summary>切换 popover 显示。对应 Mac 版 togglePopover(_:)（:47-54）。</summary>
-    public void TogglePopover()
-    {
-        if (IsPopoverOpen)
-        {
-            ClosePopover();
-            return;
-        }
-
-        ShowPopover();
-    }
-
-    public void ShowPopover()
-    {
-        if (_popover is null)
-        {
-            try
-            {
-                _popover = new LayeredSurfaceWindow(TaPalette.BrandName);
-                _popover.Create(new Size((int)MenuBarLayout.Width, (int)MenuBarLayout.Height));
-                _popover.MouseMove += OnPopoverMouseMove;
-                _popover.MouseUp += OnPopoverMouseUp;
-                _popover.MouseLeave += OnPopoverMouseLeave;
-
-                // .transient —— 点击面板外收起。
-                // 非激活窗口收不到 WM_ACTIVATE，因此这里改用失焦轮询
-                // （见 ServiceTransientDismissal），比强行激活面板更安全。
-                _popover.ExcludeFromCapture();
-            }
-            catch (InvalidOperationException)
-            {
-                // 自绘面板创建失败：退回系统菜单（TrackPopupMenu 降级路径）。
-                _popover = null;
-                ShowFallbackMenu();
-                return;
-            }
-        }
-
-        _recent = LoadRecent();
-        _hoveredRecent = -1;
-
-        // snapkit：贴着托盘所在屏幕的右下角弹出（上游没有设位置，面板总出现在屏幕左上角）。
-        var area = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-        _popover.MoveTo(new Point(
-            area.Right - (int)MenuBarLayout.Width - 12,
-            Math.Max(area.Top, area.Bottom - (int)MenuBarLayout.Height - 12)));
-
-        RenderPopover();
-        _popover.Show();
-        PopoverVisibilityChanged?.Invoke(true);
-    }
-
-    private IReadOnlyList<Platform.RecentCapture> LoadRecent()
-    {
-        try
-        {
-            return RecentProvider?.Invoke() ?? Array.Empty<Platform.RecentCapture>();
-        }
-        catch (Exception error)
-        {
-            Ta.Shell.Program.Log($"读取最近截图失败: {error.Message}");
-            return Array.Empty<Platform.RecentCapture>();
-        }
-    }
-
-    public void ClosePopover()
-    {
-        if (_popover is null)
-        {
-            return;
-        }
-
-        _popover.Hide();
-        _popover.StopTimer();
-        PopoverVisibilityChanged?.Invoke(false);
-    }
-
-    /// <summary>
-    /// 由消息循环周期调用：检查 popover 是否该因「点击外部」而收起。
-    ///
-    /// Mac 版的 <c>.transient</c> 由 AppKit 免费提供；Windows 上没有等价机制，
-    /// 而强行激活面板会违反「不抢焦点」的核心约束，因此用轮询：
-    /// 鼠标左键按下且不在面板矩形内 → 收起。
-    /// </summary>
-    public void ServiceTransientDismissal()
-    {
-        if (!IsPopoverOpen || _popover is null)
-        {
-            return;
-        }
-
-        // GetAsyncKeyState 的 VK_LBUTTON 位 0x8000 = 当前按下。
-        if ((ScreenInterop.GetAsyncKeyState(0x01) & 0x8000) == 0)
-        {
-            return;
-        }
-
-        var cursor = System.Windows.Forms.Cursor.Position;
-        var bounds = new Rectangle(_popover.Location, _popover.Size);
-
-        if (!bounds.Contains(cursor))
-        {
-            ClosePopover();
-        }
-    }
-
-    private void OnPopoverMouseMove(Point clientPoint)
-    {
-        if (_popover is null)
-        {
-            return;
-        }
-
-        var hovered = MenuBarLayout.HitTestEntry(
-            MenuBarLayout.BuildEntries(_shortcuts).Count, clientPoint);
-
-        var recentHit = MenuBarLayout.HitTestRecent(_recent.Count, clientPoint);
-        var hoveredRecent = recentHit.Kind is RecentHitKind.Open or RecentHitKind.Reveal ? recentHit.Index : -1;
-        var hoveredReveal = recentHit.Kind == RecentHitKind.Reveal;
-
-        if (hovered != _hoveredIndex || hoveredRecent != _hoveredRecent || hoveredReveal != _hoveredReveal)
-        {
-            _hoveredIndex = hovered;
-            _hoveredRecent = hoveredRecent;
-            _hoveredReveal = hoveredReveal;
-            RenderPopover();
-        }
-    }
-
-    private int _hoveredIndex = -1;
-
-    private void OnPopoverMouseUp(Point clientPoint)
-    {
-        // 0. snapkit：“最近”区 —— 打开文件、在文件夹中显示、打开截图/录屏文件夹。
-        var recentHit = MenuBarLayout.HitTestRecent(_recent.Count, clientPoint);
-        if (recentHit.Kind != RecentHitKind.None)
-        {
-            ClosePopover();
-            switch (recentHit.Kind)
-            {
-                case RecentHitKind.Open:
-                    RecentThumbnails.Open(_recent[recentHit.Index].Path);
-                    break;
-                case RecentHitKind.Reveal:
-                    RecentThumbnails.Reveal(_recent[recentHit.Index].Path);
-                    break;
-                case RecentHitKind.ScreenshotFolder:
-                    RecentThumbnails.OpenFolder(Platform.CaptureHistory.ScreenshotDirectory);
-                    break;
-                case RecentHitKind.RecordingFolder:
-                    RecentThumbnails.OpenFolder(Platform.CaptureHistory.RecordingDirectory);
-                    break;
-            }
-
-            return;
-        }
-
-        // 1. 先看是不是点了钉图管理区 / 底栏的链接。
-        var link = MenuBarLayout.HitTestLink(clientPoint);
-        if (link is not null)
-        {
-            // 对应 Mac 版：点击前先收起 popover（taMenuBarShouldClose）。
-            ClosePopover();
-            DispatchLink(link);
-            return;
-        }
-
-        // 2. 再看是不是点了六个截图入口之一。
-        var entries = MenuBarLayout.BuildEntries(_shortcuts);
-        var index = MenuBarLayout.HitTestEntry(entries.Count, clientPoint);
-        if (index < 0)
-        {
-            return;
-        }
-
-        var entry = entries[index];
-
-        ClosePopover();
-        CaptureRequested?.Invoke(entry.Mode);
-    }
-
-    /// <summary>把 popover 上点到的链接分发出去。</summary>
-    private void DispatchLink(MenuBarLink link)
-    {
-        if (link.Kind == MenuBarLinkSection.Pin)
-        {
-            PinActionRequested?.Invoke(link.Id);
-            return;
-        }
-
-        if (link.Id == "quit")
-        {
-            FooterActionRequested?.Invoke("quit");
-            return;
-        }
-
-        FooterActionRequested?.Invoke(link.Id);
-    }
-
-    private void OnPopoverMouseLeave()
-    {
-        if (_hoveredIndex != -1 || _hoveredRecent != -1)
-        {
-            _hoveredIndex = -1;
-            _hoveredRecent = -1;
-            _hoveredReveal = false;
-            RenderPopover();
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 降级菜单：TrackPopupMenu
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// 系统菜单降级路径。仅在自绘面板无法创建时使用。
-    ///
-    /// <c>SetForegroundWindow</c> 是 Win32 的硬性要求 —— 不这么做菜单收不到后续消息，
-    /// 关不掉。代价是会短暂抢焦点，所以只作为异常路径，不作为常规路径。
-    /// </summary>
-    private void ShowFallbackMenu()
-    {
         var menu = TrayInterop.CreatePopupMenu();
         if (menu == IntPtr.Zero)
         {
@@ -412,416 +118,33 @@ public sealed class TrayIconHost : IDisposable
 
         try
         {
-            var entries = MenuBarLayout.BuildEntries(_shortcuts);
-            const int commandBase = 1000;
-
-            for (var i = 0; i < entries.Count; i++)
+            for (var i = 0; i < items.Length; i++)
             {
-                var label = $"{entries[i].Title}\t{entries[i].Shortcut}";
-                TrayInterop.AppendMenuW(menu, TrayInterop.MF_STRING,
-                    (IntPtr)(commandBase + i), label);
+                TrayInterop.AppendMenuW(
+                    menu,
+                    items[i] is null ? TrayInterop.MF_SEPARATOR : TrayInterop.MF_STRING,
+                    (IntPtr)(i + 1),
+                    items[i]?.Label ?? string.Empty);
             }
 
-            TrayInterop.AppendMenuW(menu, TrayInterop.MF_SEPARATOR, IntPtr.Zero, string.Empty);
-            TrayInterop.AppendMenuW(menu, TrayInterop.MF_STRING,
-                (IntPtr)(commandBase + entries.Count + 1), "退出");
-
-            var cursor = System.Windows.Forms.Cursor.Position;
+            // Win32 的硬性要求：不把自己设成前台，点别处菜单关不掉。
             TrayInterop.SetForegroundWindow(_hwnd);
-
+            var cursor = System.Windows.Forms.Cursor.Position;
             var chosen = TrayInterop.TrackPopupMenuEx(
                 menu,
                 TrayInterop.TPM_RETURNCMD | TrayInterop.TPM_RIGHTBUTTON
                     | TrayInterop.TPM_LEFTALIGN | TrayInterop.TPM_BOTTOMALIGN,
                 cursor.X, cursor.Y, _hwnd, IntPtr.Zero);
 
-            if (chosen >= commandBase && chosen < commandBase + entries.Count)
+            if (chosen > 0)
             {
-                CaptureRequested?.Invoke(entries[chosen - commandBase].Mode);
-            }
-            else if (chosen == commandBase + entries.Count + 1)
-            {
-                FooterActionRequested?.Invoke("quit");
+                items[chosen - 1]?.Run();
             }
         }
         finally
         {
             TrayInterop.DestroyMenu(menu);
         }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // popover 绘制
-    // ─────────────────────────────────────────────────────────────────────────
-
-    private void RenderPopover()
-    {
-        if (_popover is null)
-        {
-            return;
-        }
-
-        using var bitmap = new Bitmap((int)MenuBarLayout.Width, (int)MenuBarLayout.Height);
-        using var g = Graphics.FromImage(bitmap);
-
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-
-        DrawPopover(g);
-        _popover.Present(bitmap);
-    }
-
-    private void DrawPopover(Graphics g)
-    {
-        var width = (int)MenuBarLayout.Width;
-        var height = (int)MenuBarLayout.Height;
-
-        // 面板底色：paper（MenuBarContentView.swift:11）。
-        g.Clear(Color.Transparent);
-
-        // 圆角裁剪：Mac 版 SwiftUI 默认给 popover 圆角。
-        using var panelPath = RoundedRect(new RectangleF(0, 0, width, height), 14);
-        using (var paper = new SolidBrush(TaPalette.Paper))
-        {
-            g.FillPath(paper, panelPath);
-        }
-
-        g.SetClip(panelPath);
-
-        // ── 头部：应用图标 38 + 品牌名 + 状态文本 + 「本地优先」徽章 ─────────
-        var headerTop = 14;
-
-        // 「拓」字图标（38×38）：朱砂圆角方块 + 衬线体白字。
-        // 对应参考文档 §12.3 的回退图标标记：
-        //   RoundedRectangle(cornerRadius: size*0.22) + 内嵌朱砂块 + 衬线体「拓」 size*0.42
-        DrawBrandIcon(g, new RectangleF(14, headerTop,
-            (float)MenuBarLayout.AppIconSize, (float)MenuBarLayout.AppIconSize));
-
-        // 品牌名（衬线粗体）+ 状态文本（caption）。
-        using var brandFont = TaPalette.BrandTitleFont(17);
-        using var brandBrush = new SolidBrush(TaPalette.Ink);
-        g.DrawString(TaPalette.BrandName, brandFont, brandBrush,
-            new PointF(14 + (float)MenuBarLayout.AppIconSize + 10, headerTop));
-
-        using var statusFont = TaPalette.BodyFont(11);
-        using var statusBrush = new SolidBrush(TaPalette.MutedInk);
-        g.DrawString($"🔒 {_statusText}", statusFont, statusBrush,
-            new PointF(14 + (float)MenuBarLayout.AppIconSize + 10, headerTop + 24));
-
-        // 「本地优先」徽章：elevatedPaper 底 + hairline 描边（:24-31）。
-        using var badgeFont = TaPalette.BodyFont(10);
-        var badgeText = "本地优先";
-        var badgeTextWidth = g.MeasureString(badgeText, badgeFont).Width;
-        var badgeRect = new RectangleF(
-            width - 14 - badgeTextWidth - 16, headerTop + 6,
-            badgeTextWidth + 16, 20);
-
-        using (var badgePath = RoundedRect(badgeRect, 10))
-        {
-            using var badgeFill = new SolidBrush(TaPalette.ElevatedPaper);
-            g.FillPath(badgeFill, badgePath);
-            using var badgePen = new Pen(TaPalette.Hairline, 1);
-            g.DrawPath(badgePen, badgePath);
-        }
-
-        using var badgeTextBrush = new SolidBrush(TaPalette.MutedInk);
-        g.DrawString(badgeText, badgeFont, badgeTextBrush, badgeRect,
-            CenterFormat());
-
-        DrawDivider(g, (int)MenuBarLayout.HeaderHeight, width);
-
-        // ── snapkit：最近的截图和录屏 ──────────────────────────────────────
-        DrawRecentSection(g, width);
-        DrawDivider(g, (int)(MenuBarLayout.RecentSectionTop + MenuBarLayout.RecentSectionHeight), width);
-
-        // ── 六个截图入口（:37-92）─────────────────────────────────────────
-        var entries = MenuBarLayout.BuildEntries(_shortcuts);
-        for (var i = 0; i < entries.Count; i++)
-        {
-            DrawEntry(g, entries[i], i, MenuBarLayout.EntryRect(i));
-        }
-
-        DrawDivider(g, (int)MenuBarLayout.PinSectionTop(entries.Count), width);
-
-        // ── 钉图管理（:97-115）────────────────────────────────────────────
-        DrawPinSection(g, entries.Count, width);
-
-        // ── 底栏（:118-147）───────────────────────────────────────────────
-        DrawFooter(g, entries.Count, width);
-
-        g.ResetClip();
-
-        // 面板描边：paper 面板需要一圈发丝边才能和桌面区分开。
-        using var borderPen = new Pen(TaPalette.Hairline, 1);
-        g.DrawPath(borderPen, panelPath);
-    }
-
-    private static void DrawBrandIcon(Graphics g, RectangleF bounds)
-    {
-        // snapkit M6：画应用图标；取不到时退回上游的“品牌色圆角方块 + 白字”标记。
-        if (TaPalette.DrawBrandIcon(g, bounds))
-        {
-            return;
-        }
-
-        using var path = RoundedRect(bounds, (float)(bounds.Width * 0.22));
-        using (var fill = new SolidBrush(TaPalette.Cinnabar))
-        {
-            g.FillPath(fill, path);
-        }
-
-        using var font = TaPalette.BrandSerifFont(bounds.Width * 0.5f);
-        using var brush = new SolidBrush(TaPalette.Paper);
-        g.DrawString("s", font, brush, bounds, CenterFormat());
-    }
-
-    private void DrawEntry(Graphics g, MenuActionEntry entry, int index, RectangleF rect)
-    {
-        var hovered = index == _hoveredIndex;
-
-        using var entryPath = RoundedRect(rect, (float)MenuBarLayout.EntryCornerRadius);
-
-        // 底色：强调项 = 墨色实底；其余 = 悬停时朱砂 @ 0.07（:196-201）。
-        var background = entry.Emphasized
-            ? (hovered ? TaPalette.Ink : TaPalette.InkEmphasis)
-            : (hovered ? TaPalette.CinnabarHover : Color.Transparent);
-
-        if (background != Color.Transparent)
-        {
-            using var fill = new SolidBrush(background);
-            g.FillPath(fill, entryPath);
-        }
-
-        // 强调项描边：朱砂 @ 0.20 / 悬停 @ 0.58（:202-206）。
-        if (entry.Emphasized)
-        {
-            using var pen = new Pen(
-                hovered ? Color.FromArgb(148, TaPalette.Cinnabar) : TaPalette.CinnabarBorder, 1);
-            g.DrawPath(pen, entryPath);
-        }
-
-        var onEmphasis = entry.Emphasized;
-
-        // 图标（:177-181）
-        using var glyphFont = TaPalette.BodyFont((float)MenuBarLayout.EntryGlyphFontSize, FontStyle.Bold);
-        using var glyphBrush = new SolidBrush(
-            onEmphasis ? TaPalette.Paper : TaPalette.Cinnabar);
-        g.DrawString(entry.Glyph, glyphFont, glyphBrush,
-            new RectangleF(rect.X + (float)MenuBarLayout.EntryHorizontalPadding,
-                rect.Y, (float)MenuBarLayout.EntryGlyphWidth, rect.Height),
-            CenterFormat());
-
-        // 标题 + 副标题（:182-187）
-        var textLeft = rect.X + (float)MenuBarLayout.EntryHorizontalPadding
-                       + (float)MenuBarLayout.EntryGlyphWidth + 10;
-
-        using var titleFont = TaPalette.BodyFont((float)MenuBarLayout.EntryTitleFontSize, FontStyle.Bold);
-        using var titleBrush = new SolidBrush(onEmphasis ? TaPalette.Paper : TaPalette.Ink);
-        g.DrawString(entry.Title, titleFont, titleBrush,
-            new PointF(textLeft, rect.Y + 10));
-
-        using var subtitleFont = TaPalette.BodyFont((float)MenuBarLayout.EntrySubtitleFontSize);
-        using var subtitleBrush = new SolidBrush(
-            onEmphasis ? Color.FromArgb(158, TaPalette.Paper) : TaPalette.MutedInk);
-        g.DrawString(entry.Subtitle, subtitleFont, subtitleBrush,
-            new PointF(textLeft, rect.Y + 30));
-
-        // 键面（右对齐，:188-191）
-        using var shortcutFont = TaPalette.BodyFont((float)MenuBarLayout.ShortcutFontSize);
-        using var shortcutBrush = new SolidBrush(
-            onEmphasis ? Color.FromArgb(184, TaPalette.Paper) : TaPalette.MutedInk);
-
-        var shortcutWidth = g.MeasureString(entry.Shortcut, shortcutFont).Width;
-        g.DrawString(entry.Shortcut, shortcutFont, shortcutBrush,
-            new PointF(rect.Right - 10 - shortcutWidth, rect.Y + 21));
-    }
-
-    private void DrawRecentSection(Graphics g, int width)
-    {
-        var top = (float)MenuBarLayout.RecentSectionTop;
-
-        using var headingFont = TaPalette.BodyFont(11, FontStyle.Bold);
-        using var mutedBrush = new SolidBrush(TaPalette.MutedInk);
-        g.DrawString("最近", headingFont, mutedBrush, new PointF(14, top + 8));
-
-        using var linkFont = TaPalette.BodyFont(10);
-        using var linkBrush = new SolidBrush(TaPalette.Cinnabar);
-        using var rightAlign = new StringFormat
-        {
-            Alignment = StringAlignment.Far,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap,
-        };
-        g.DrawString("截图文件夹", linkFont, linkBrush, MenuBarLayout.RecentFolderLinkRect(0), rightAlign);
-        g.DrawString("录屏文件夹", linkFont, linkBrush, MenuBarLayout.RecentFolderLinkRect(1), rightAlign);
-
-        using var titleFont = TaPalette.BodyFont(11, FontStyle.Bold);
-        using var titleBrush = new SolidBrush(TaPalette.Ink);
-        using var captionFont = TaPalette.BodyFont(9.5);
-
-        if (_recent.Count == 0)
-        {
-            var empty = MenuBarLayout.RecentRowRect(0);
-            g.DrawString("还没有截图或录屏。按 Alt+A 截一张，这里就能看到。", captionFont, mutedBrush,
-                new RectangleF(empty.X + 8, empty.Y, empty.Width - 16, empty.Height),
-                new StringFormat { LineAlignment = StringAlignment.Center });
-            return;
-        }
-
-        var now = DateTime.Now;
-        for (var i = 0; i < Math.Min(_recent.Count, MenuBarLayout.RecentRowCount); i++)
-        {
-            var item = _recent[i];
-            var row = MenuBarLayout.RecentRowRect(i);
-
-            if (i == _hoveredRecent)
-            {
-                using var rowPath = RoundedRect(row, 8);
-                using var hover = new SolidBrush(TaPalette.CinnabarHover);
-                g.FillPath(hover, rowPath);
-            }
-
-            var thumb = new RectangleF(row.X + 6, row.Y + ((row.Height - (float)MenuBarLayout.RecentThumbHeight) / 2),
-                (float)MenuBarLayout.RecentThumbWidth, (float)MenuBarLayout.RecentThumbHeight);
-            DrawThumbnail(g, item, thumb);
-
-            var textLeft = thumb.Right + 10;
-            var kind = item.Kind == Platform.RecentCaptureKind.Recording ? "录屏" : "截图";
-            g.DrawString($"{kind} · {MenuBarLayout.FormatSize(item.Bytes)}", titleFont, titleBrush,
-                new PointF(textLeft, row.Y + 4));
-            g.DrawString(MenuBarLayout.FormatWhen(item.Time, now), captionFont, mutedBrush,
-                new PointF(textLeft, row.Y + 23));
-
-            DrawRevealButton(g, MenuBarLayout.RecentRevealRect(i), i == _hoveredRecent && _hoveredReveal);
-        }
-    }
-
-    private static void DrawThumbnail(Graphics g, Platform.RecentCapture item, RectangleF bounds)
-    {
-        using var clip = RoundedRect(bounds, 4);
-        using (var backing = new SolidBrush(TaPalette.ElevatedPaper))
-        {
-            g.FillPath(backing, clip);
-        }
-
-        var image = RecentThumbnails.Get(item, new Size((int)bounds.Width, (int)bounds.Height));
-        if (image is not null)
-        {
-            // 铺满缩略图框，多出的部分裁掉（和资源管理器的大图标一样）。
-            var scale = Math.Max(bounds.Width / image.Width, bounds.Height / image.Height);
-            var drawn = new SizeF(image.Width * scale, image.Height * scale);
-            var state = g.Save();
-            g.SetClip(clip, System.Drawing.Drawing2D.CombineMode.Intersect);
-            g.DrawImage(image, new RectangleF(
-                bounds.X + ((bounds.Width - drawn.Width) / 2),
-                bounds.Y + ((bounds.Height - drawn.Height) / 2),
-                drawn.Width, drawn.Height));
-            g.Restore(state);
-        }
-
-        if (item.Kind == Platform.RecentCaptureKind.Recording)
-        {
-            // 录屏：中间一个半透明圆底的播放三角，一眼看出是视频。
-            var cx = bounds.X + (bounds.Width / 2);
-            var cy = bounds.Y + (bounds.Height / 2);
-            using var disc = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
-            g.FillEllipse(disc, cx - 10, cy - 10, 20, 20);
-            using var play = new SolidBrush(Color.White);
-            g.FillPolygon(play, new[] { new PointF(cx - 3, cy - 5), new PointF(cx - 3, cy + 5), new PointF(cx + 5, cy) });
-        }
-
-        using var edge = new Pen(TaPalette.Hairline, 1);
-        g.DrawPath(edge, clip);
-    }
-
-    private static void DrawRevealButton(Graphics g, RectangleF bounds, bool hovered)
-    {
-        if (hovered)
-        {
-            using var path = RoundedRect(RectangleF.Inflate(bounds, -3, -6), 6);
-            using var fill = new SolidBrush(Color.FromArgb(40, TaPalette.Cinnabar));
-            g.FillPath(fill, path);
-        }
-
-        // 文件夹图标：16×12，后片带折角的标签。
-        var x = bounds.X + ((bounds.Width - 16) / 2);
-        var y = bounds.Y + ((bounds.Height - 12) / 2);
-        using var folder = new System.Drawing.Drawing2D.GraphicsPath();
-        folder.AddLines(new[]
-        {
-            new PointF(x, y + 1), new PointF(x + 5, y + 1), new PointF(x + 7, y + 3),
-            new PointF(x + 16, y + 3), new PointF(x + 16, y + 12), new PointF(x, y + 12),
-        });
-        folder.CloseFigure();
-        using var pen = new Pen(hovered ? TaPalette.Cinnabar : TaPalette.MutedInk, 1.4f);
-        g.DrawPath(pen, folder);
-    }
-
-    private static void DrawDivider(Graphics g, int y, int width)
-    {
-        using var pen = new Pen(TaPalette.Hairline, 1);
-        g.DrawLine(pen, 0, y, width, y);
-    }
-
-    private void DrawPinSection(Graphics g, int entryCount, int width)
-    {
-        var top = MenuBarLayout.PinSectionTop(entryCount);
-
-        using var headingFont = TaPalette.BodyFont(11, FontStyle.Bold);
-        using var headingBrush = new SolidBrush(TaPalette.MutedInk);
-        g.DrawString("钉图管理", headingFont, headingBrush,
-            new PointF(14, (float)top + 10));
-
-        using var linkFont = TaPalette.BodyFont(11);
-        using var linkBrush = new SolidBrush(TaPalette.Cinnabar);
-
-        // 两行链接，每行间距 10（:101-110）。
-        var x = 14f;
-        var row = 0;
-        foreach (var action in MenuBarLayout.BuildPinActions())
-        {
-            if (x + linkFont.Size * action.Label.Length + 18 > width - 14)
-            {
-                row++;
-                x = 14f;
-            }
-
-            g.DrawString(action.Label, linkFont, linkBrush, new PointF(x, (float)top + 30 + (row * 16)));
-            x += g.MeasureString(action.Label, linkFont).Width + 10;
-        }
-    }
-
-    private void DrawFooter(Graphics g, int entryCount, int width)
-    {
-        var top = MenuBarLayout.FooterTop(entryCount);
-
-        using var linkFont = TaPalette.BodyFont(11);
-        using var linkBrush = new SolidBrush(TaPalette.Cinnabar);
-        using var versionFont = TaPalette.BodyFont(9);
-        using var versionBrush = new SolidBrush(TaPalette.MutedInk);
-        using var sepPen = new Pen(TaPalette.Hairline, 1);
-
-        var x = 12f;
-        foreach (var label in new[] { "打开主界面", "设置" })
-        {
-            g.DrawString(label, linkFont, linkBrush, new PointF(x, (float)top + 16));
-            x += g.MeasureString(label, linkFont).Width + 12;
-        }
-
-        // 版本号（tertiary，右对齐）
-        var version = AppVersion.Current;
-        var versionWidth = g.MeasureString(version, versionFont).Width;
-        g.DrawString(version, versionFont, versionBrush,
-            new PointF(width - 46 - versionWidth, (float)top + 18));
-
-        // 退出（最右）
-        g.DrawString("退出", linkFont, linkBrush,
-            new PointF(width - 40, (float)top + 16));
-
-        // 竖直分隔线（:126-128）
-        g.DrawLine(sepPen, x - 6, (float)top + 12, x - 6, (float)top + 28);
     }
 
     private static StringFormat CenterFormat() => new()
@@ -850,10 +173,6 @@ public sealed class TrayIconHost : IDisposable
 
         return path;
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // 图标
-    // ─────────────────────────────────────────────────────────────────────────
 
     private static IntPtr LoadAppIcon()
     {
@@ -918,31 +237,19 @@ public sealed class TrayIconHost : IDisposable
         return hIcon;
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // 消息窗口
-    // ─────────────────────────────────────────────────────────────────────────
-
     private IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
         if (message == TrayInterop.WM_TRAYICON)
         {
-            var lowWord = (uint)(lParam.ToInt64() & 0xFFFF);
-            switch (lowWord)
+            switch ((uint)(lParam.ToInt64() & 0xFFFF))
             {
-                case TrayInterop.NIN_SELECT:
                 case TrayInterop.WM_LBUTTONUP:
-                    TogglePopover();
-                    return IntPtr.Zero;
+                    HomeRequested?.Invoke("home");
+                    break;
 
-                case TrayInterop.NIN_CONTEXTMENU:
                 case TrayInterop.WM_RBUTTONUP:
-                case TrayInterop.WM_CONTEXTMENU:
-                    ShowFallbackMenu();
-                    return IntPtr.Zero;
-
-                case TrayInterop.WM_LBUTTONDBLCLK:
-                    CaptureRequested?.Invoke(CaptureMode.Interactive);
-                    return IntPtr.Zero;
+                    ShowMenu();
+                    break;
             }
 
             return IntPtr.Zero;
@@ -1009,9 +316,6 @@ public sealed class TrayIconHost : IDisposable
             TrayInterop.DestroyIcon(_icon);
             _icon = IntPtr.Zero;
         }
-
-        _popover?.Dispose();
-        _popover = null;
     }
 
     private const uint WM_DESTROY = 0x0002;

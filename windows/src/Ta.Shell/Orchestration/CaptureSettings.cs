@@ -41,6 +41,12 @@ public static class SettingKeys
 
     /// <summary>在本机保存截图历史（图片\snapkit\最近截图），snapkit 默认 true。</summary>
     public const string SaveHistory = "saveHistory";
+
+    /// <summary>snapkit：截图和录屏的保存文件夹；空 = 默认的 图片\snapkit、视频\snapkit。</summary>
+    public const string SaveFolder = "saveFolder";
+
+    /// <summary>snapkit：自动留存最近多少张截图，0 = 不限，默认 200。</summary>
+    public const string HistoryKeep = "historyKeep";
 }
 
 /// <summary>

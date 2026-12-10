@@ -157,6 +157,8 @@ public sealed class AppModel
     {
         if (IsCapturing)
         {
+            // 录屏、长截图期间也算“正在截图”：这时按快捷键是要结束它。
+            _coordinator.FinishActiveSession();
             return;
         }
 

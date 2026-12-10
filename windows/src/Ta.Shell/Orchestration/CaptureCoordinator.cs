@@ -96,6 +96,26 @@ public sealed class CaptureCoordinator
     public int LatestJobId { get; private set; }
 
     /// <summary>
+    /// 正在录屏、录动图或长截图时再按截图快捷键 = 完成（只记一个快捷键）。没有在录返回 null。
+    /// </summary>
+    public string? FinishActiveSession()
+    {
+        if (_recording is { IsRecording: true } recording)
+        {
+            recording.RequestFinish();
+            return "正在结束录屏";
+        }
+
+        if (_longSession is { IsActive: true } longSession)
+        {
+            longSession.RequestFinish();
+            return "正在完成长截图";
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// 开始一次截图。对应 Mac 版 <c>CaptureCoordinator.start(mode:completion:)</c>
     /// （CaptureCoordinator.swift:141-215）。
     /// </summary>
@@ -103,19 +123,10 @@ public sealed class CaptureCoordinator
         CaptureMode mode,
         CancellationToken cancellationToken = default)
     {
-        // snapkit V2：正在录屏时再按截图快捷键 = 结束录屏并保存（只记一个快捷键）。
         // 必须在取消旧任务之前判断：录屏本身就是那个进行中的任务，取消它等于丢弃录像。
-        if (_recording is { IsRecording: true } recording)
+        if (FinishActiveSession() is { } finishing)
         {
-            recording.RequestFinish();
-            return CaptureOutcome.Completed("正在结束录屏");
-        }
-
-        // snapkit：长截图同理，再按一次截图快捷键 = 完成。
-        if (_longSession is { IsActive: true } longSession)
-        {
-            longSession.RequestFinish();
-            return CaptureOutcome.Completed("正在完成长截图");
+            return CaptureOutcome.Completed(finishing);
         }
 
         // 1. 取消上一个进行中的任务（:142）。

@@ -426,6 +426,8 @@ internal static class ToolbarPainter
         }
     }
 
+    internal static readonly string[] MosaicTips = { "轻", "中", "强", "最强" };
+
     /// <summary>马赛克的四档力度：格子越来越大，最后一档是一整块。</summary>
     private static void DrawMosaicStrengths(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hover)
     {
@@ -455,15 +457,14 @@ internal static class ToolbarPainter
 
         if (hover >= 0 && hover < layout.Colors.Count)
         {
-            string[] tips = { "轻", "中", "强", "最强" };
             var r = layout.Colors[hover];
-            var size = g.MeasureString(tips[hover], TooltipFont);
+            var size = g.MeasureString(MosaicTips[hover], TooltipFont);
             var box = new RectangleF((r.Left + r.Right - size.Width) / 2f - 5, r.Bottom + Padding + 4, size.Width + 10, size.Height + 4);
             using var path = RoundedRect(box, 3);
             using var fill = new SolidBrush(Color.FromArgb(230, 40, 40, 40));
             using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.FillPath(fill, path);
-            g.DrawString(tips[hover], TooltipFont, Brushes.White, box, center);
+            g.DrawString(MosaicTips[hover], TooltipFont, Brushes.White, box, center);
         }
     }
 

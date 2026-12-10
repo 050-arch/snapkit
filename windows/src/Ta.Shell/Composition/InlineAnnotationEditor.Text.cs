@@ -20,12 +20,13 @@ public sealed partial class InlineAnnotationEditor
 
         private readonly WinForms.Timer _caretTimer = new() { Interval = TextView.CaretBlinkMs };
         private readonly WinForms.ToolTip _tip = new() { ShowAlways = true };
-        private Surface _textBar = null!;
+        private Surface _bar = null!;
         private Surface _menuView = null!;
-        private OptionsBarLayout _textBarLayout = null!;
+        private OptionsBarLayout _barLayout = null!;
         private OptionsMenu? _menu;
         private OptionsPart? _hoverPart;
         private int _hoverColor = -1;
+        private int _hoverSize = -1;
 
         private TextInputBox? _input;
         private RgbaBitmap? _rendered;
@@ -47,30 +48,20 @@ public sealed partial class InlineAnnotationEditor
                 _session.Style = style;
             }
 
-            var anchor = new PixelRect(8 + OptionsBarLayout.Padding, 0, 8 + OptionsBarLayout.Padding, 0);
-            _textBarLayout = OptionsBarLayout.Compute(
-                new ToolbarLayout(new PixelRect(0, 0, 2000, SecondRow - OptionsBarLayout.Margin), [], [], IsAbove: false),
-                anchor, AnnotationSession.Palette.Count, 2000, 2000, AnnotationTool.Text);
-
-            var b = _textBarLayout.Bounds;
-            _textBar = new Surface
-            {
-                Bounds = new Drawing.Rectangle(b.Left, b.Top, b.Width, b.Height),
-                BackColor = _toolbar.BackColor,
-                Visible = false,
-            };
-            _textBar.Paint += (_, e) =>
+            _bar = new Surface { BackColor = _toolbar.BackColor, Visible = false };
+            LayOutBar(AnnotationTool.Text, sizes: true);
+            _bar.Paint += (_, e) =>
             {
                 e.Graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.TranslateTransform(-b.Left, -b.Top);
+                e.Graphics.TranslateTransform(-_bar.Left, -_bar.Top);
 
-                // 它画的提示文字在条外面，会被裁掉；提示另用系统的（见 HoverTextBar）。
-                ToolbarPainter.DrawOptions(e.Graphics, _textBarLayout, _session, -1, _hoverColor, _hoverPart, _menu?.Part);
+                // 它画的提示文字在条外面，会被裁掉；提示另用系统的（见 HoverBar）。
+                ToolbarPainter.DrawOptions(e.Graphics, _barLayout, _session, _hoverSize, _hoverColor, _hoverPart, _menu?.Part);
             };
-            _textBar.MouseMove += (_, e) => HoverTextBar(e.X + b.Left, e.Y + b.Top);
-            _textBar.MouseLeave += (_, _) => HoverTextBar(-1, -1);
-            _textBar.MouseDown += (_, e) => ClickTextBar(e.X + b.Left, e.Y + b.Top);
-            _toolbar.Controls.Add(_textBar);
+            _bar.MouseMove += (_, e) => HoverBar(e.X + _bar.Left, e.Y + _bar.Top);
+            _bar.MouseLeave += (_, _) => HoverBar(-1, -1);
+            _bar.MouseDown += (_, e) => ClickBar(e.X + _bar.Left, e.Y + _bar.Top);
+            _toolbar.Controls.Add(_bar);
 
             _menuView = new Surface { Visible = false, BackColor = BackColor };
             _menuView.Paint += (_, e) =>
@@ -124,7 +115,7 @@ public sealed partial class InlineAnnotationEditor
                 bool Over(WinForms.Control control) =>
                     control.Visible && control.RectangleToScreen(control.ClientRectangle).Contains(at);
 
-                if (Over(_textBar) || Over(_menuView) || Over(_canvasPanel))
+                if (Over(_bar) || Over(_menuView) || Over(_canvasPanel))
                 {
                     m.Result = 3; // MA_NOACTIVATE
                     return;
@@ -137,49 +128,83 @@ public sealed partial class InlineAnnotationEditor
         private void OnToolSelected()
         {
             var isText = _tool == EditorTool.Text;
+            var isMosaic = _tool is EditorTool.Mosaic or EditorTool.MosaicBrush;
+            AnnotationTool? wanted = isText ? AnnotationTool.Text : isMosaic ? AnnotationTool.Mosaic : null;
             FinishText();
             CloseMenu();
-            if ((_session.ActiveTool == AnnotationTool.Text) != isText)
+            if (_session.ActiveTool != wanted && (wanted ?? _session.ActiveTool) is { } toggled)
             {
-                _session.ToggleTool(AnnotationTool.Text);
+                _session.ToggleTool(toggled);
+            }
+
+            if (wanted is { } tool)
+            {
+                // 拉方框打码没有粗细可选。
+                LayOutBar(tool, sizes: _tool != EditorTool.Mosaic);
             }
 
             _session.Select(null);
-            _textBar.Visible = isText;
+            _bar.Visible = wanted is not null;
             foreach (var button in _colorButtons.Concat(_widthButtons))
             {
-                button.Visible = !isText;
+                button.Visible = wanted is null;
             }
 
             _canvas.Cursor = isText ? WinForms.Cursors.IBeam : WinForms.Cursors.Default;
             _canvas.Invalidate();
         }
 
-        // ── 写字条 ───────────────────────────────────────────────────
-
-        private void HoverTextBar(int x, int y)
+        /// <summary>第二行放哪个工具的选项：写字的，或马赛克的粗细和力度。</summary>
+        private void LayOutBar(AnnotationTool tool, bool sizes)
         {
-            var part = _textBarLayout.HitPart(x, y);
-            var color = _textBarLayout.HitColor(x, y);
-            if (part == _hoverPart && color == _hoverColor)
+            const int left = 8 + OptionsBarLayout.Padding;
+            var colors = tool == AnnotationTool.Mosaic ? AnnotationSession.MosaicBlocks.Count : AnnotationSession.Palette.Count;
+            _barLayout = OptionsBarLayout.Compute(
+                new ToolbarLayout(new PixelRect(0, 0, 2000, SecondRow - OptionsBarLayout.Margin), [], [], IsAbove: false),
+                new PixelRect(left, 0, left, 0), colors, 2000, 2000, tool);
+
+            if (!sizes)
+            {
+                var gone = _barLayout.Colors[0].Left - left;
+                PixelRect Shift(PixelRect x) => new(x.Left - gone, x.Top, x.Right - gone, x.Bottom);
+                var old = _barLayout.Bounds;
+                _barLayout = _barLayout with
+                {
+                    Bounds = new PixelRect(old.Left, old.Top, old.Right - gone, old.Bottom),
+                    Sizes = [],
+                    Colors = _barLayout.Colors.Select(Shift).ToList(),
+                };
+            }
+
+            var b = _barLayout.Bounds;
+            _bar.Bounds = new Drawing.Rectangle(b.Left, b.Top, b.Width + 1, b.Height + 1);
+            _bar.Invalidate();
+        }
+
+        // ── 第二行的选项 ───────────────────────────────────────────────────
+
+        private void HoverBar(int x, int y)
+        {
+            var part = _barLayout.HitPart(x, y);
+            var color = _barLayout.HitColor(x, y);
+            var size = _barLayout.HitSize(x, y);
+            if (part == _hoverPart && color == _hoverColor && size == _hoverSize)
             {
                 return;
             }
 
-            if (part != _hoverPart)
-            {
-                _tip.SetToolTip(_textBar, part is { } p ? ToolbarPainter.TipOf(p) : null);
-            }
-
-            (_hoverPart, _hoverColor) = (part, color);
-            _textBar.Invalidate();
+            _tip.SetToolTip(_bar, part is { } p ? ToolbarPainter.TipOf(p)
+                : _tool != EditorTool.Text && color >= 0 ? ToolbarPainter.MosaicTips[color]
+                : null);
+            (_hoverPart, _hoverColor, _hoverSize) = (part, color, size);
+            _bar.Invalidate();
         }
 
-        private void ClickTextBar(int x, int y)
+        private void ClickBar(int x, int y)
         {
             var open = _menu?.Part;
             CloseMenu();
-            switch (_textBarLayout.HitPart(x, y))
+            switch (_barLayout.HitPart(x, y))
             {
                 case OptionsPart.Smaller:
                     _session.SetTextSize(_session.FontSize - 2);
@@ -194,15 +219,26 @@ public sealed partial class InlineAnnotationEditor
                     _session.TogglePlate();
                     break;
                 case { } part when part != open:
-                    _menu = OptionsMenu.Open(part, _textBarLayout, _session, ClientSize.Width, ClientSize.Height);
+                    _menu = OptionsMenu.Open(part, _barLayout, _session, ClientSize.Width, ClientSize.Height);
                     _menuView.Bounds = new Drawing.Rectangle(
                         _menu.Bounds.Left, _menu.Bounds.Top, _menu.Bounds.Width + 1, _menu.Bounds.Height + 1);
                     _menuView.Visible = true;
                     _menuView.BringToFront();
                     _menuView.Invalidate();
                     break;
-                case null when _textBarLayout.HitColor(x, y) is >= 0 and var color:
-                    _session.SelectColor(color);
+                case null when _barLayout.HitColor(x, y) is >= 0 and var color:
+                    if (_tool == EditorTool.Text)
+                    {
+                        _session.SelectColor(color);
+                    }
+                    else
+                    {
+                        _session.SelectMosaicStrength(color);
+                    }
+
+                    break;
+                case null when _barLayout.HitSize(x, y) is >= 0 and var size:
+                    _session.SelectSize(size);
                     break;
             }
 
@@ -213,7 +249,7 @@ public sealed partial class InlineAnnotationEditor
         {
             _menu = null;
             _menuView.Visible = false;
-            _textBar.Invalidate();
+            _bar.Invalidate();
         }
 
         /// <summary>字体、字号、颜色变了：图上跟着变。</summary>
@@ -221,7 +257,7 @@ public sealed partial class InlineAnnotationEditor
         {
             RenderToDisplay();
             OnTextChanged();
-            _textBar.Invalidate();
+            _bar.Invalidate();
         }
 
         // ── 鼠标 ─────────────────────────────────────────────────────
@@ -264,7 +300,7 @@ public sealed partial class InlineAnnotationEditor
             {
                 _session.Select(hit);
                 _session.BeginMove();
-                _textBar.Invalidate();
+                _bar.Invalidate();
                 RenderToDisplay();
                 return;
             }
@@ -304,7 +340,7 @@ public sealed partial class InlineAnnotationEditor
             if (_session.IsScaling)
             {
                 _session.EndScale();
-                _textBar.Invalidate();
+                _bar.Invalidate();
                 RenderToDisplay();
             }
             else if (_session.IsMoving)
@@ -352,7 +388,7 @@ public sealed partial class InlineAnnotationEditor
             };
             _canvas.Cursor = WinForms.Cursors.IBeam;
             _caretTimer.Start();
-            _textBar.Invalidate();
+            _bar.Invalidate();
             OnTextChanged();
         }
 
@@ -448,6 +484,62 @@ public sealed partial class InlineAnnotationEditor
             }
         }
 
+        // ── 马赛克预览 ───────────────────────────────────────────────
+
+        private Drawing.Bitmap? _mosaicImage;
+        private Drawing.TextureBrush? _mosaicBrush;
+        private (int Strength, AnnotationRect? Crop) _mosaicKey;
+
+        private double MosaicBlock => AnnotationSession.MosaicBlocks[_session.MosaicStrength];
+
+        /// <summary>整张图打好码当画笔的纹理，拖的时候看到的就是画完的样子。换力度、裁剪后重做。</summary>
+        private Drawing.TextureBrush MosaicBrush()
+        {
+            var key = (_session.MosaicStrength, _cropRect);
+            if (_mosaicBrush is null || _mosaicKey != key)
+            {
+                _mosaicBrush?.Dispose();
+                _mosaicImage?.Dispose();
+                _mosaicImage = ToBitmap(Renderer.Render(_source, _cropRect,
+                [
+                    AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation("preview", AnnotationMosaicMode.Rect,
+                        new AnnotationRect(0, 0, _rendered!.Width, _rendered.Height), null, 0, MosaicBlock)),
+                ]));
+                _mosaicBrush = new Drawing.TextureBrush(_mosaicImage, Drawing.Drawing2D.WrapMode.Clamp);
+                _mosaicKey = key;
+            }
+
+            return _mosaicBrush;
+        }
+
+        private void DrawMosaicDraft(Drawing.Graphics g, Drawing.Rectangle rect)
+        {
+            var brush = MosaicBrush();
+            if (_tool == EditorTool.Mosaic)
+            {
+                g.FillRectangle(brush, rect);
+                using var edge = new Drawing.Pen(TextView.FrameColor, 1);
+                g.DrawRectangle(edge, rect);
+                return;
+            }
+
+            var points = _dragStroke.Select(p => new Drawing.PointF((float)p.X, (float)p.Y)).ToArray();
+            var width = (float)_session.LineWidth;
+            if (points.Length == 1)
+            {
+                g.FillEllipse(brush, points[0].X - width / 2, points[0].Y - width / 2, width, width);
+                return;
+            }
+
+            using var pen = new Drawing.Pen(brush, width)
+            {
+                StartCap = Drawing.Drawing2D.LineCap.Round,
+                EndCap = Drawing.Drawing2D.LineCap.Round,
+                LineJoin = Drawing.Drawing2D.LineJoin.Round,
+            };
+            g.DrawLines(pen, points);
+        }
+
         /// <summary>实时文字是画在哪张底图上的；底图换了要重画。</summary>
         private RgbaBitmap? _liveUnder;
 
@@ -455,6 +547,8 @@ public sealed partial class InlineAnnotationEditor
         {
             _input?.Dispose();
             _input = null;
+            _mosaicBrush?.Dispose();
+            _mosaicImage?.Dispose();
             _caretTimer.Dispose();
             _tip.Dispose();
             _live?.Image.Dispose();

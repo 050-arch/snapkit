@@ -118,7 +118,26 @@ public class AnnotationSessionTests
         var mosaic = Assert.Single(session.Operations).Mosaic!;
         Assert.Equal(AnnotationMosaicMode.Brush, mosaic.Mode);
         Assert.Equal(32, mosaic.LineWidth);
-        Assert.Equal(AnnotationSession.MosaicBlockSize, mosaic.Scale);
+        Assert.Equal(20, mosaic.Scale);
+    }
+
+    [Fact]
+    public void 马赛克力度和粗细分开选_不影响已经画好的()
+    {
+        var session = With(AnnotationTool.Mosaic);
+        session.SelectMosaicStrength(0);
+        Drag(session, 0, 0, 50, 0);
+        session.SelectMosaicStrength(3);
+        session.SelectSize(3);
+        Drag(session, 0, 50, 50, 50);
+
+        Assert.Equal((20.0, 10.0), (session.Operations[0].Mosaic!.LineWidth, session.Operations[0].Mosaic!.Scale));
+        Assert.Equal((56.0, 64.0), (session.Operations[1].Mosaic!.LineWidth, session.Operations[1].Mosaic!.Scale));
+
+        // 马赛克多出来的第四档粗细不带到别的工具去。
+        session.ToggleTool(AnnotationTool.Pen);
+        Assert.Equal(1, session.SizeLevel);
+        Assert.Equal(3, new AnnotationSession { Style = session.Style }.MosaicStrength);
     }
 
     [Fact]
@@ -186,7 +205,7 @@ public class AnnotationSessionTests
         var mosaic = scaled[0].Mosaic!;
         Assert.Equal(new AnnotationPoint(15, 30), mosaic.Points![0]);
         Assert.Equal(30, mosaic.LineWidth);
-        Assert.Equal(15, mosaic.Scale);
+        Assert.Equal(30, mosaic.Scale);
 
         var rect = scaled[1].RectShape!;
         Assert.Equal(new AnnotationRect(15, 15, 60, 30), rect.Rect);
@@ -299,7 +318,7 @@ public class AnnotationSessionTests
     {
         var session = With(AnnotationTool.Text);
         session.SelectColor(2);
-        session.SelectSize(2);
+        session.SetTextSize(30);
 
         Assert.True(Write(session, 12, 34, "你好 snapkit\n第二行  "));
 
@@ -325,7 +344,7 @@ public class AnnotationSessionTests
     public void 文字的外接矩形按行数和字数估算()
     {
         var session = With(AnnotationTool.Text);
-        session.SelectSize(0); // 16 px
+        session.SetTextSize(16);
         Write(session, 0, 0, "中文字\nab");
 
         var bounds = AnnotationGeometry.Bounds(session.Operations[0]);
@@ -400,7 +419,7 @@ public class AnnotationSessionTests
         session.BeginText(0, 0);
         session.UpdateText("字");
         session.SelectColor(3);
-        session.SelectSize(2);
+        session.SetTextSize(30);
         session.EndText();
         Assert.Equal((AnnotationSession.Palette[3], 30.0), (session.Operations[0].Text!.Color, session.Operations[0].Text!.FontSize));
 
@@ -443,6 +462,57 @@ public class AnnotationSessionTests
         session.EndScale();
         session.Undo();
         Assert.False(session.HasOperations); // 拉了没变不算一步
+    }
+
+    [Fact]
+    public void 字体加粗底色_写的时候和选中后都能改_撤销一步一步退()
+    {
+        var session = With(AnnotationTool.Text);
+        session.SetFont("楷体");
+        Write(session, 0, 0, "字");
+        session.ToggleBold();
+        session.TogglePlate();
+
+        var text = session.Operations[0].Text!;
+        Assert.Equal(("楷体", true, true), (text.Font, text.Bold, text.Plate));
+        session.Undo();
+        Assert.False(session.Operations[0].Text!.Plate);
+        Assert.True(session.Operations[0].Text!.Bold);
+    }
+
+    [Fact]
+    public void 选中哪段字_工具栏就显示哪段的样子()
+    {
+        var session = With(AnnotationTool.Text);
+        session.SetTextSize(40);
+        session.SetFont("宋体");
+        Write(session, 0, 0, "大");
+        session.Select(null);
+        session.SetTextSize(14);
+        session.SetFont(null);
+        Write(session, 0, 100, "小");
+
+        session.Select(0);
+
+        Assert.Equal((40.0, "宋体"), (session.FontSize, session.TextFace));
+        Assert.Equal(14, session.Operations[1].Text!.FontSize);
+    }
+
+    [Fact]
+    public void 写字的样子能存下来再用()
+    {
+        var session = With(AnnotationTool.Text);
+        session.SetFont("黑体");
+        session.SetTextSize(36);
+        session.ToggleBold();
+        session.SetColor(new AnnotationColor(0.2, 0.4, 0.6));
+
+        var next = new AnnotationSession { Style = session.Style };
+
+        Assert.Equal(session.Style, next.Style);
+        Assert.Equal(-1, next.ColorIndex); // 自己挑的颜色不在那六个里
+        next.Style = new TextStyle(null, 9999, false, false, "不是颜色");
+        Assert.Equal(AnnotationSession.MaxFontSize, next.FontSize);
     }
 
     // ── M3c：表情贴纸 ───────────────────────────────────────────────

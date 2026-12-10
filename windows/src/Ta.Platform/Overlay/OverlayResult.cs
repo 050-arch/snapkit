@@ -110,6 +110,9 @@ public sealed class OverlayOptions
     /// </summary>
     public int? QuickSaveAction { get; init; }
 
+    /// <summary>写字的样子：上次用的字体、字号、颜色。null 用默认的。</summary>
+    public TextStyle? TextStyle { get; init; }
+
     /// <summary>
     /// 标注渲染器（snapkit M3a）：(选区原图, 标注) → 带标注的图。由宿主注入 Ta 现有的配方渲染器，
     /// 覆盖层用它渲染已提交的标注，保证屏幕上看到的与最终输出逐像素一致。

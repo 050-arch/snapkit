@@ -14,6 +14,9 @@ public enum AnnotationTool
     Emoji,
 }
 
+/// <summary>写字的样子（U5）和马赛克力度。颜色是 #RRGGBB。</summary>
+public sealed record TextStyle(string? Face, double Size, bool Bold, bool Plate, string Color, int Mosaic = 1);
+
 /// <summary>
 /// 覆盖层的标注会话（snapkit M3a）：当前工具、颜色、粗细，正在画的草稿，已提交的标注与撤销。
 /// 纯逻辑，不碰 Win32，可完整单测。
@@ -45,12 +48,22 @@ public sealed class AnnotationSession
     public const int SizeLevels = 3;
 
     private static readonly double[] LineWidths = { 2, 4, 6 };
-    private static readonly double[] MosaicWidths = { 12, 20, 32 };
-    private static readonly double[] FontSizes = { 16, 22, 30 };
+    private static readonly double[] MosaicWidths = { 12, 20, 32, 56 };
     private static readonly double[] StickerSizes = { 32, 48, 72 };
 
-    /// <summary>马赛克块大小（像素）。</summary>
-    public const double MosaicBlockSize = 10;
+    /// <summary>马赛克四档力度：一格多大（像素），越大越看不清。</summary>
+    public static readonly IReadOnlyList<double> MosaicBlocks = new double[] { 10, 20, 36, 64 };
+
+    /// <summary>这个工具有几档粗细；马赛克多一档更粗的。</summary>
+    public static int SizeCount(AnnotationTool? tool) => tool == AnnotationTool.Mosaic ? MosaicWidths.Length : SizeLevels;
+
+    private int _sizeLevel = 1;
+    private int _mosaicSizeLevel = 1;
+
+    /// <summary>马赛克力度，<see cref="MosaicBlocks"/> 里的第几档。</summary>
+    public int MosaicStrength { get; private set; } = 1;
+
+    public void SelectMosaicStrength(int index) => MosaicStrength = Math.Clamp(index, 0, MosaicBlocks.Count - 1);
 
     /// <summary>小于此尺寸的矩形/椭圆、短于此长度的箭头视为误触，不提交。</summary>
     public const double MinShapeSize = 3;
@@ -65,17 +78,61 @@ public sealed class AnnotationSession
 
     public AnnotationTool? ActiveTool { get; private set; }
 
-    public int ColorIndex { get; private set; }
+    /// <summary>当前颜色是调色板里的第几个；自己挑的颜色为 -1。</summary>
+    public int ColorIndex => Palette.ToList().FindIndex(c => c.ToHex() == Color.ToHex());
 
-    public int SizeLevel { get; private set; } = 1;
+    public int SizeLevel
+    {
+        get => ActiveTool == AnnotationTool.Mosaic ? _mosaicSizeLevel : _sizeLevel;
+        private set
+        {
+            if (ActiveTool == AnnotationTool.Mosaic)
+            {
+                _mosaicSizeLevel = value;
+            }
+            else
+            {
+                _sizeLevel = value;
+            }
+        }
+    }
 
-    public AnnotationColor Color => Palette[ColorIndex];
+    public AnnotationColor Color { get; private set; } = Palette[0];
 
     /// <summary>当前工具当前档位的线宽（马赛克为画笔宽度）。</summary>
     public double LineWidth => ActiveTool == AnnotationTool.Mosaic ? MosaicWidths[SizeLevel] : LineWidths[SizeLevel];
 
-    /// <summary>文字工具当前档位的字号（像素）。</summary>
-    public double FontSize => FontSizes[SizeLevel];
+    /// <summary>文字工具当前的字号（像素）。</summary>
+    public double FontSize { get; private set; } = 22;
+
+    public const double MinFontSize = 10;
+    public const double MaxFontSize = 160;
+
+    /// <summary>文字工具当前的字体；null 是系统默认。</summary>
+    public string? TextFace { get; private set; }
+
+    public bool TextBold { get; private set; }
+
+    /// <summary>字后面垫一块底色。</summary>
+    public bool TextPlate { get; private set; }
+
+    /// <summary>写字的样子，记下来下次截图接着用。</summary>
+    public TextStyle Style
+    {
+        get => new(TextFace, FontSize, TextBold, TextPlate, Color.ToHex(), MosaicStrength);
+        set
+        {
+            TextFace = value.Face;
+            FontSize = Math.Clamp(value.Size, MinFontSize, MaxFontSize);
+            TextBold = value.Bold;
+            TextPlate = value.Plate;
+            SelectMosaicStrength(value.Mosaic);
+            if (AnnotationColor.TryParseHex(value.Color, out var color, out _))
+            {
+                Color = color;
+            }
+        }
+    }
 
     public int EmojiIndex { get; private set; }
 
@@ -137,8 +194,14 @@ public sealed class AnnotationSession
         return null;
     }
 
-    public void Select(int? index) =>
+    public void Select(int? index)
+    {
         SelectedIndex = index is { } i && i >= 0 && i < _operations.Count ? i : null;
+        if (ActiveTool == AnnotationTool.Text && Selected?.Text is { } text)
+        {
+            FollowStyle(text);
+        }
+    }
 
     /// <summary>开始拖动选中的标注。</summary>
     public bool BeginMove()
@@ -209,7 +272,7 @@ public sealed class AnnotationSession
         SelectedIndex = null;
         EditingIndex = null;
         EditingText = new AnnotationTextOperation(
-            $"s{_nextId++}", new AnnotationPoint(x, y), string.Empty, Color, FontSize);
+            $"s{_nextId++}", new AnnotationPoint(x, y), string.Empty, Color, FontSize, TextFace, TextBold, TextPlate);
     }
 
     /// <summary>回去改一段写好的文字。工具、颜色、大小跟着切过去，方便接着调。</summary>
@@ -224,9 +287,18 @@ public sealed class AnnotationSession
         EditingIndex = index;
         EditingText = text;
         ActiveTool = AnnotationTool.Text;
-        ColorIndex = Math.Max(0, Palette.ToList().IndexOf(text.Color));
-        SizeLevel = Enumerable.Range(0, SizeLevels).MinBy(level => Math.Abs(FontSizes[level] - text.FontSize));
+        FollowStyle(text);
         return true;
+    }
+
+    /// <summary>工具栏上显示这段文字的样子。</summary>
+    private void FollowStyle(AnnotationTextOperation text)
+    {
+        Color = text.Color;
+        FontSize = text.FontSize;
+        TextFace = text.Font;
+        TextBold = text.Bold;
+        TextPlate = text.Plate;
     }
 
     public void UpdateText(string text)
@@ -327,7 +399,7 @@ public sealed class AnnotationSession
         var bounds = AnnotationGeometry.Bounds(_moveOriginal);
         var factor = ((x - bounds.X) * bounds.Width + (y - bounds.Y) * bounds.Height)
                      / (bounds.Width * bounds.Width + bounds.Height * bounds.Height);
-        var size = Math.Clamp(Math.Round(text.FontSize * factor), 10, 160);
+        var size = Math.Clamp(Math.Round(text.FontSize * factor), MinFontSize, MaxFontSize);
         _operations[i] = AnnotationOperation.CreateText(text with { FontSize = size });
     }
 
@@ -340,6 +412,11 @@ public sealed class AnnotationSession
 
         IsScaling = false;
         IsMoving = false;
+        if (ActiveTool == AnnotationTool.Text && Selected?.Text is { } scaled)
+        {
+            FollowStyle(scaled);
+        }
+
         if (Selected?.Text == _moveOriginal?.Text)
         {
             _history.Pop();
@@ -361,16 +438,38 @@ public sealed class AnnotationSession
         ActiveTool = ActiveTool == tool ? null : tool;
     }
 
-    public void SelectColor(int index)
+    public void SelectColor(int index) => SetColor(Palette[Math.Clamp(index, 0, Palette.Count - 1)]);
+
+    public void SetColor(AnnotationColor color)
     {
-        ColorIndex = Math.Clamp(index, 0, Palette.Count - 1);
-        RestyleText(text => text with { Color = Color });
+        Color = color;
+        RestyleText(text => text with { Color = color });
     }
 
-    public void SelectSize(int level)
+    public void SelectSize(int level) => SizeLevel = Math.Clamp(level, 0, SizeCount(ActiveTool) - 1);
+
+    public void SetTextSize(double size)
     {
-        SizeLevel = Math.Clamp(level, 0, SizeLevels - 1);
+        FontSize = Math.Clamp(size, MinFontSize, MaxFontSize);
         RestyleText(text => text with { FontSize = FontSize });
+    }
+
+    public void SetFont(string? face)
+    {
+        TextFace = face;
+        RestyleText(text => text with { Font = face });
+    }
+
+    public void ToggleBold()
+    {
+        TextBold = !TextBold;
+        RestyleText(text => text with { Bold = TextBold });
+    }
+
+    public void TogglePlate()
+    {
+        TextPlate = !TextPlate;
+        RestyleText(text => text with { Plate = TextPlate });
     }
 
     /// <summary>开始画草稿。没有选中工具（或选的是文字、表情这类单击放置的工具）时返回 false。</summary>
@@ -502,7 +601,7 @@ public sealed class AnnotationSession
 
             case AnnotationTool.Mosaic:
                 return AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation(
-                    id, AnnotationMosaicMode.Brush, Rect: null, _draftPoints.ToArray(), width, MosaicBlockSize));
+                    id, AnnotationMosaicMode.Brush, Rect: null, _draftPoints.ToArray(), width, MosaicBlocks[MosaicStrength]));
 
             // 文字不走拖动草稿，见 BeginText。
             default:
@@ -627,7 +726,7 @@ public static class AnnotationGeometry
             {
                 var text = op.Text!;
                 var lines = text.Text.Split('\n');
-                var width = lines.Max(line => TextLayout.Offsets(line, text.FontSize)[^1]);
+                var width = lines.Max(line => TextLayout.Offsets(line, TextFont.Of(text))[^1]);
                 var height = lines.Length * text.FontSize * TextLayout.LineSpacing;
                 return new AnnotationRect(text.Origin.X, text.Origin.Y, Math.Max(width, text.FontSize), height);
             }

@@ -112,7 +112,10 @@ public static class AnnotationRecipeJson
                 ReadPoint(Require(element, "origin")),
                 RequireString(element, "text"),
                 ReadColor(element),
-                ReadDouble(element, "fontSize", 24))),
+                ReadDouble(element, "fontSize", 24),
+                element.TryGetProperty("font", out var font) && font.ValueKind == JsonValueKind.String ? font.GetString() : null,
+                ReadBool(element, "bold", false),
+                ReadBool(element, "plate", false))),
 
             "number" => AnnotationOperation.CreateNumber(new AnnotationNumberOperation(
                 RequireString(element, "id"),
@@ -273,6 +276,21 @@ public static class AnnotationRecipeJson
                 writer.WriteString("text", text.Text);
                 writer.WriteString("color", text.Color.ToHex());
                 writer.WriteNumber("fontSize", text.FontSize);
+                if (text.Font is not null)
+                {
+                    writer.WriteString("font", text.Font);
+                }
+
+                if (text.Bold)
+                {
+                    writer.WriteBoolean("bold", true);
+                }
+
+                if (text.Plate)
+                {
+                    writer.WriteBoolean("plate", true);
+                }
+
                 break;
             }
 

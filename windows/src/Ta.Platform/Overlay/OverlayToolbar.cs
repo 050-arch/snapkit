@@ -59,11 +59,22 @@ public sealed record ToolbarItem(
 }
 
 /// <summary>
-/// 标注工具的二级栏（snapkit M3a）：三档粗细 + 调色板（马赛克只有粗细）。
+/// 标注工具的二级栏（snapkit M3a）：粗细 + 调色板（马赛克是粗细 + 力度）。
 /// 放在工具栏外侧（工具栏在选区下方时放在其下方，反之放在上方），左对齐当前工具按钮。
 /// </summary>
-public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect> Sizes, IReadOnlyList<PixelRect> Colors)
+public sealed record OptionsBarLayout(
+    PixelRect Bounds,
+    IReadOnlyList<PixelRect> Sizes,
+    IReadOnlyList<PixelRect> Colors,
+    IReadOnlyDictionary<OptionsPart, PixelRect> Parts)
 {
+    /// <summary>文字工具在色块前面的按钮：字体、字号、加粗、底色（U5）。</summary>
+    private static readonly (OptionsPart Part, int Width)[] TextParts =
+    {
+        (OptionsPart.Font, 116), (OptionsPart.Smaller, Cell), (OptionsPart.Size, 34), (OptionsPart.Larger, Cell),
+        (OptionsPart.Bold, Cell), (OptionsPart.Plate, Cell),
+    };
+
     public const int Cell = 26;
     public const int Padding = 4;
     public const int SectionSpacing = 9;
@@ -76,10 +87,15 @@ public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect>
         PixelRect anchorButton,
         int colorCount,
         int screenWidth,
-        int screenHeight)
+        int screenHeight,
+        AnnotationTool tool)
     {
-        var width = Padding * 2 + AnnotationSession.SizeLevels * Cell
-                    + (colorCount > 0 ? SectionSpacing + colorCount * Cell : 0);
+        var isText = tool == AnnotationTool.Text;
+        var moreColors = colorCount > 0 && tool is not (AnnotationTool.Emoji or AnnotationTool.Mosaic);
+        var width = Padding * 2
+                    + (isText ? TextParts.Sum(part => part.Width) : AnnotationSession.SizeCount(tool) * Cell)
+                    + (colorCount > 0 ? SectionSpacing + colorCount * Cell : 0)
+                    + (moreColors ? Cell : 0);
 
         var x = Math.Clamp(anchorButton.Left - Padding, 4, Math.Max(4, screenWidth - width - 4));
         var y = toolbar.IsAbove
@@ -94,8 +110,24 @@ public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect>
 
         var cursor = x + Padding;
         var top = y + Padding;
+        var parts = new Dictionary<OptionsPart, PixelRect>();
+
+        void Place(OptionsPart part, int partWidth)
+        {
+            parts[part] = new PixelRect(cursor, top, cursor + partWidth, top + Cell);
+            cursor += partWidth;
+        }
+
+        if (isText)
+        {
+            foreach (var (part, partWidth) in TextParts)
+            {
+                Place(part, partWidth);
+            }
+        }
+
         var sizes = new List<PixelRect>();
-        for (var i = 0; i < AnnotationSession.SizeLevels; i++)
+        for (var i = 0; !isText && i < AnnotationSession.SizeCount(tool); i++)
         {
             sizes.Add(new PixelRect(cursor, top, cursor + Cell, top + Cell));
             cursor += Cell;
@@ -112,7 +144,12 @@ public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect>
             }
         }
 
-        return new OptionsBarLayout(new PixelRect(x, y, x + width, y + Height), sizes, colors);
+        if (moreColors)
+        {
+            Place(OptionsPart.MoreColors, Cell);
+        }
+
+        return new OptionsBarLayout(new PixelRect(x, y, x + width, y + Height), sizes, colors, parts);
     }
 
     public bool Contains(int x, int y) => Bounds.Contains(x, y);
@@ -120,6 +157,19 @@ public sealed record OptionsBarLayout(PixelRect Bounds, IReadOnlyList<PixelRect>
     public int HitSize(int x, int y) => Sizes.ToList().FindIndex(r => r.Contains(x, y));
 
     public int HitColor(int x, int y) => Colors.ToList().FindIndex(r => r.Contains(x, y));
+
+    public OptionsPart? HitPart(int x, int y)
+    {
+        foreach (var (part, rect) in Parts)
+        {
+            if (rect.Contains(x, y))
+            {
+                return part;
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>工具栏布局结果（覆盖层客户区坐标）。</summary>
@@ -295,7 +345,9 @@ internal static class ToolbarPainter
     /// <summary>
     /// 标注工具的二级栏：三档粗细（实心圆点大小递增）+ 调色板（选中的色块带外圈）。
     /// </summary>
-    public static void DrawOptions(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hoverSize, int hoverColor)
+    public static void DrawOptions(
+        Graphics g, OptionsBarLayout layout, AnnotationSession session, int hoverSize, int hoverColor,
+        OptionsPart? hoverPart, OptionsPart? openPart)
     {
         var b = layout.Bounds;
         using (var path = RoundedRect(new RectangleF(b.Left, b.Top, b.Width, b.Height), 6))
@@ -323,6 +375,11 @@ internal static class ToolbarPainter
             g.FillEllipse(dot, r.Left + (r.Width - diameter) / 2f, r.Top + (r.Height - diameter) / 2f, diameter, diameter);
         }
 
+        foreach (var (part, rect) in layout.Parts)
+        {
+            DrawPart(g, part, rect, session, part == hoverPart, part == openPart);
+        }
+
         if (layout.Colors.Count > 0)
         {
             using var separator = new Pen(Border, 1);
@@ -333,6 +390,12 @@ internal static class ToolbarPainter
         if (session.ActiveTool == AnnotationTool.Emoji)
         {
             DrawEmojiChoices(g, layout, session, hoverColor);
+            return;
+        }
+
+        if (session.ActiveTool == AnnotationTool.Mosaic)
+        {
+            DrawMosaicStrengths(g, layout, session, hoverColor);
             return;
         }
 
@@ -361,6 +424,159 @@ internal static class ToolbarPainter
             }
         }
     }
+
+    /// <summary>马赛克的四档力度：格子越来越大，最后一档是一整块。</summary>
+    private static void DrawMosaicStrengths(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hover)
+    {
+        int[] cells = { 4, 3, 2, 1 };
+        for (var i = 0; i < layout.Colors.Count; i++)
+        {
+            var r = layout.Colors[i];
+            if (i == session.MosaicStrength || i == hover)
+            {
+                using var cell = RoundedRect(new RectangleF(r.Left + 1, r.Top + 1, r.Width - 2, r.Height - 2), 4);
+                using var cellFill = new SolidBrush(i == session.MosaicStrength ? Active : Hover);
+                g.FillPath(cellFill, cell);
+            }
+
+            const int size = 16;
+            var left = r.Left + (r.Width - size) / 2f;
+            var top = r.Top + (r.Height - size) / 2f;
+            var n = cells[i];
+            var step = size / (float)n;
+            using var light = new SolidBrush(Color.FromArgb(255, 190, 190, 190));
+            using var dark = new SolidBrush(IconColor);
+            for (var k = 0; k < n * n; k++)
+            {
+                g.FillRectangle((k % n + k / n) % 2 == 0 ? dark : light, left + k % n * step, top + k / n * step, step, step);
+            }
+        }
+
+        if (hover >= 0 && hover < layout.Colors.Count)
+        {
+            string[] tips = { "轻", "中", "强", "最强" };
+            var r = layout.Colors[hover];
+            var size = g.MeasureString(tips[hover], TooltipFont);
+            var box = new RectangleF((r.Left + r.Right - size.Width) / 2f - 5, r.Bottom + Padding + 4, size.Width + 10, size.Height + 4);
+            using var path = RoundedRect(box, 3);
+            using var fill = new SolidBrush(Color.FromArgb(230, 40, 40, 40));
+            using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.FillPath(fill, path);
+            g.DrawString(tips[hover], TooltipFont, Brushes.White, box, center);
+        }
+    }
+
+    /// <summary>二级栏上的一个按钮（U5）。</summary>
+    private static void DrawPart(Graphics g, OptionsPart part, PixelRect rect, AnnotationSession session, bool hover, bool open)
+    {
+        var r = new RectangleF(rect.Left, rect.Top, rect.Width, rect.Height);
+        var on = open || (part == OptionsPart.Bold && session.TextBold) || (part == OptionsPart.Plate && session.TextPlate);
+        if (on || hover)
+        {
+            using var path = RoundedRect(new RectangleF(r.X + 1, r.Y + 1, r.Width - 2, r.Height - 2), 4);
+            using var fill = new SolidBrush(on ? Active : Hover);
+            g.FillPath(fill, path);
+        }
+
+        using var ink = new SolidBrush(IconColor);
+        using var line = new Pen(IconColor, 1.5f);
+        using var center = new StringFormat(StringFormatFlags.NoWrap)
+        {
+            Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+        };
+        var cx = r.X + r.Width / 2;
+        var cy = r.Y + r.Height / 2;
+
+        switch (part)
+        {
+            case OptionsPart.Font:
+            {
+                using var left = new StringFormat(StringFormatFlags.NoWrap)
+                {
+                    LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
+                };
+                g.DrawString(OptionsMenu.LabelOf(session.TextFace), TooltipFont, ink,
+                    new RectangleF(r.X + 6, r.Y, r.Width - 24, r.Height), left);
+                g.DrawLines(line, new[] { new PointF(r.Right - 15, cy - 2), new PointF(r.Right - 11, cy + 2), new PointF(r.Right - 7, cy - 2) });
+                break;
+            }
+
+            case OptionsPart.Size:
+                g.DrawString(session.FontSize.ToString("0"), TooltipFont, ink, r, center);
+                break;
+
+            case OptionsPart.Smaller:
+            case OptionsPart.Larger:
+                g.DrawLine(line, cx - 5, cy, cx + 5, cy);
+                if (part == OptionsPart.Larger)
+                {
+                    g.DrawLine(line, cx, cy - 5, cx, cy + 5);
+                }
+
+                break;
+
+            case OptionsPart.Bold:
+            {
+                using var bold = new Font("Arial", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.DrawString("B", bold, ink, new RectangleF(r.X, r.Y + 1, r.Width, r.Height), center);
+                break;
+            }
+
+            case OptionsPart.Plate:
+            {
+                using var plate = RoundedRect(new RectangleF(cx - 8, cy - 8, 16, 16), 3);
+                using var letter = new Font("Arial", 12, FontStyle.Bold, GraphicsUnit.Pixel);
+                g.FillPath(ink, plate);
+                g.DrawString("A", letter, Brushes.White, new RectangleF(cx - 8, cy - 7, 16, 16), center);
+                break;
+            }
+
+            case OptionsPart.MoreColors:
+            {
+                // 自己挑的颜色就显示它；否则一个彩色小方块。
+                var square = new RectangleF(cx - 8, cy - 8, 16, 16);
+                if (session.ColorIndex < 0)
+                {
+                    using var custom = new SolidBrush(ToColor(session.Color));
+                    using var ring = new Pen(Color.FromArgb(255, 0, 122, 255), 2);
+                    g.FillRectangle(custom, square);
+                    g.DrawRectangle(ring, square.X - 3, square.Y - 3, square.Width + 6, square.Height + 6);
+                    break;
+                }
+
+                Color[] wheel = { Color.Crimson, Color.Orange, Color.Gold, Color.MediumSeaGreen, Color.DodgerBlue, Color.MediumPurple };
+                for (var i = 0; i < wheel.Length; i++)
+                {
+                    using var slice = new SolidBrush(wheel[i]);
+                    g.FillPie(slice, square.X, square.Y, square.Width, square.Height, i * 60 - 90, 61);
+                }
+
+                break;
+            }
+        }
+
+        if (hover && !open)
+        {
+            var tip = part switch
+            {
+                OptionsPart.Font => "字体",
+                OptionsPart.Smaller => "小一点",
+                OptionsPart.Size => "字号",
+                OptionsPart.Larger => "大一点",
+                OptionsPart.Bold => "加粗",
+                OptionsPart.Plate => "垫一块底色，字更清楚",
+                _ => "更多颜色",
+            };
+            var size = g.MeasureString(tip, TooltipFont);
+            var box = new RectangleF(cx - size.Width / 2 - 5, r.Bottom + Padding + 4, size.Width + 10, size.Height + 4);
+            using var path = RoundedRect(box, 3);
+            using var dark = new SolidBrush(Color.FromArgb(230, 40, 40, 40));
+            g.FillPath(dark, path);
+            g.DrawString(tip, TooltipFont, Brushes.White, box, center);
+        }
+    }
+
+    private const int Padding = OptionsBarLayout.Padding;
 
     /// <summary>表情工具的二级栏：彩色 emoji 选择（snapkit M3c），选中项带蓝色底。</summary>
     private static void DrawEmojiChoices(Graphics g, OptionsBarLayout layout, AnnotationSession session, int hover)

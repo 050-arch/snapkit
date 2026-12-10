@@ -72,14 +72,14 @@ internal sealed class OverlayState
                 return null;
             }
 
-            // 马赛克只有粗细；表情的“色块”位置放 emoji 选择；其余工具放调色板。
+            // 马赛克的“色块”位置放四档力度；表情的“色块”位置放 emoji 选择；其余工具放调色板。
             var colors = tool switch
             {
-                AnnotationTool.Mosaic => 0,
+                AnnotationTool.Mosaic => AnnotationSession.MosaicBlocks.Count,
                 AnnotationTool.Emoji => AnnotationSession.EmojiPalette.Count,
                 _ => AnnotationSession.Palette.Count,
             };
-            return OptionsBarLayout.Compute(toolbar, toolbar.Buttons[index], colors, ScreenWidth, ScreenHeight);
+            return OptionsBarLayout.Compute(toolbar, toolbar.Buttons[index], colors, ScreenWidth, ScreenHeight, tool);
         }
     }
 
@@ -87,8 +87,16 @@ internal sealed class OverlayState
 
     public int OptionsHoverColor { get; set; } = -1;
 
+    public OptionsPart? OptionsHoverPart { get; set; }
+
+    /// <summary>二级栏弹出的小菜单（字体、字号、更多颜色）；没开时为 null。</summary>
+    public OptionsMenu? Menu { get; set; }
+
     /// <summary>马赛克实时预览用的纹理：选区整块像素化后的图（客户区像素），首次用马赛克时生成。</summary>
     public System.Drawing.TextureBrush? MosaicPreview { get; set; }
+
+    /// <summary>预览是按哪档力度做的。</summary>
+    public int MosaicPreviewStrength { get; set; }
 
     public System.Drawing.Bitmap? MosaicPreviewImage { get; set; }
 

@@ -368,6 +368,7 @@ internal static class Program
                 () => CaptureFolders.History,
                 () => settings.ReadInt(SettingKeys.HistoryKeep, CaptureHistory.DefaultKeep)));
 
+        PlatformSelectionOverlay.Settings = settings;
         var coordinator = new CaptureCoordinator(
             capture,
             PlatformSelectionOverlay.Factory(),

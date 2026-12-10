@@ -245,8 +245,9 @@ public sealed partial class InlineAnnotationEditor
                 return;
             }
 
-            var (x, y) = TextView.StartAt(point.X, point.Y, _rendered!.Width, _rendered.Height, _session.FontSize);
-            _session.BeginText(x, y);
+            var shown = Kept;
+            var (x, y) = TextView.StartAt(point.X - shown.X, point.Y - shown.Y, shown.Width, shown.Height, _session.FontSize);
+            _session.BeginText(x + shown.X, y + shown.Y);
             OpenInput();
         }
 
@@ -307,12 +308,16 @@ public sealed partial class InlineAnnotationEditor
         // ── 写 ───────────────────────────────────────────────────────
 
         private TextView? ViewNow(bool withComposition = true) =>
-            TextView.Of(_input, _session.EditingText, _rendered?.Width ?? 0, withComposition);
+            TextView.Of(_input, _session.EditingText, Kept.Right, withComposition);
+
+        /// <summary>图上的位置在屏幕的哪里。</summary>
+        private Drawing.Point OnScreen(double x, double y) =>
+            _canvas.PointToScreen(new Drawing.Point((int)x - Kept.X, (int)y - Kept.Y));
 
         private void OpenInput()
         {
             var text = _session.EditingText!;
-            var at = _canvas.PointToScreen(new Drawing.Point((int)text.Origin.X, (int)text.Origin.Y));
+            var at = OnScreen(text.Origin.X, text.Origin.Y);
             _input = new TextInputBox(Handle, at.X, at.Y, (int)Math.Round(text.FontSize), text.Text);
             _input.Changed += OnTextChanged;
             _input.Done += () =>
@@ -342,7 +347,7 @@ public sealed partial class InlineAnnotationEditor
             _session.UpdateText(box.Text);
             _caretSince = Environment.TickCount64;
             var caret = ViewNow()!.Value.InputAt;
-            var at = _canvas.PointToScreen(new Drawing.Point((int)caret.X, (int)caret.Y));
+            var at = OnScreen(caret.X, caret.Y);
             box.PlaceCaretAt(at.X, at.Y);
             _canvas.Invalidate();
         }
@@ -428,19 +433,19 @@ public sealed partial class InlineAnnotationEditor
 
         private Drawing.Bitmap? _mosaicImage;
         private Drawing.TextureBrush? _mosaicBrush;
-        private (int Strength, AnnotationRect? Crop) _mosaicKey;
+        private int _mosaicKey;
 
         private double MosaicBlock => AnnotationSession.MosaicBlocks[_session.MosaicStrength];
 
-        /// <summary>整张图打好码当画笔的纹理，拖的时候看到的就是画完的样子。换力度、裁剪后重做。</summary>
+        /// <summary>整张图打好码当画笔的纹理，拖的时候看到的就是画完的样子。换力度后重做。</summary>
         private Drawing.TextureBrush MosaicBrush()
         {
-            var key = (_session.MosaicStrength, _cropRect);
+            var key = _session.MosaicStrength;
             if (_mosaicBrush is null || _mosaicKey != key)
             {
                 _mosaicBrush?.Dispose();
                 _mosaicImage?.Dispose();
-                _mosaicImage = ToBitmap(Renderer.Render(_source, _cropRect,
+                _mosaicImage = ToBitmap(Renderer.Render(_source, null,
                 [
                     AnnotationOperation.CreateMosaic(new AnnotationMosaicOperation("preview", AnnotationMosaicMode.Rect,
                         new AnnotationRect(0, 0, _rendered!.Width, _rendered.Height), null, 0, MosaicBlock)),

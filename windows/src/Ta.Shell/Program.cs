@@ -309,17 +309,30 @@ internal static class Program
                 RgbaBitmap? annotated = null;
                 editor.OpenAsync(image, new Ta.Core.Capture.CaptureSelection(), (action, result) =>
                 {
-                    annotated = result;
                     switch (action)
                     {
                         case AnnotationEditAction.Copy:
                             clipboard.Write(new ClipboardPayload(encoder.EncodePng(result)));
                             break;
                         case AnnotationEditAction.Save:
-                            exporter.SaveAsync(result, "snapkit-pin").GetAwaiter().GetResult();
+                            try
+                            {
+                                // 在另存为里点了取消：回去接着改。
+                                if (exporter.SaveAsync(result, "snapkit-pin").GetAwaiter().GetResult() is null)
+                                {
+                                    return false;
+                                }
+                            }
+                            catch (Exception error)
+                            {
+                                System.Windows.Forms.MessageBox.Show(error.Message, "snapkit");
+                                return false;
+                            }
+
                             break;
                     }
 
+                    annotated = result;
                     return true;
                 }).GetAwaiter().GetResult();
                 return annotated;

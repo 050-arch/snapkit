@@ -155,6 +155,19 @@ public class AnnotationSessionTests
     }
 
     [Fact]
+    public void 裁剪能撤销重做也不会被点中()
+    {
+        var session = new AnnotationSession();
+        session.Add(AnnotationOperation.CreateCrop(new AnnotationCropOperation(new AnnotationRect(10, 10, 50, 50))));
+
+        Assert.Null(session.HitTest(0, 0));
+        Assert.True(session.Undo());
+        Assert.Empty(session.Operations);
+        Assert.True(session.Redo());
+        Assert.Single(session.Operations);
+    }
+
+    [Fact]
     public void 撤销按顺序移除最后一个标注()
     {
         var session = With(AnnotationTool.Rectangle);

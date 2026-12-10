@@ -327,7 +327,8 @@ internal static class NativeSaveFileDialog
             var ofn = new OPENFILENAME
             {
                 lStructSize = StructSize,
-                hwndOwner = IntPtr.Zero,
+                // 从标注窗口里保存时归它所有：不会被挡住，也点不到后面。
+                hwndOwner = System.Windows.Forms.Form.ActiveForm?.Handle ?? IntPtr.Zero,
                 lpstrFilter = "PNG 图片 (*.png)\0*.png\0JPEG 图片 (*.jpg)\0*.jpg\0\0",
                 nFilterIndex = 1,
                 lpstrFile = filePtr,

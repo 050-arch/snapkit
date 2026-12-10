@@ -179,6 +179,8 @@ public sealed class PaddleOnnxOcrEngine : IOCRTextEngine, IDisposable
             var options = new SessionOptions
             {
                 GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                // 默认的内存池只借不还：每张图大小不同，池子越攒越大（几张图就 2 GB），snapkit 又常驻。
+                EnableCpuMemArena = false,
                 // 截图识别是短促的一次性任务：留几个核给前台程序，不把整台机器占满。
                 IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
             };

@@ -433,6 +433,9 @@ internal static class Program
                             case "record":
                                 _ = coordinator.StartRecordingAsync();
                                 break;
+                            case "gif":
+                                _ = coordinator.StartRecordingAsync(gif: true);
+                                break;
                             default:
                                 app.StartCapture(mode == "long" ? CaptureMode.Long : CaptureMode.Interactive);
                                 break;

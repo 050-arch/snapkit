@@ -18,7 +18,7 @@ namespace Ta.Recording;
 /// 编码器按需拉帧（SampleRequested），帧由调用方从任意线程 <see cref="Write"/> 推入；
 /// 中间是一个有界队列，编码跟不上时丢最新帧而不是无限占内存。
 /// </summary>
-public sealed class Mp4FrameWriter : IAsyncDisposable
+public sealed class Mp4FrameWriter : IFrameWriter
 {
     /// <summary>编码器跟不上时最多缓存的帧数（1080p 约 8 MB/帧）。</summary>
     public const int MaxQueuedFrames = 12;

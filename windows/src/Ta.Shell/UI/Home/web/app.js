@@ -145,8 +145,8 @@ function dock(item) {
   const reader = (name, label, type, title, busy, none) =>
     add(name, label, () => read(id, type, title, busy, none)).setAttribute('aria-pressed', String(!!panel && panel.type === type));
 
-  add('copy', '复制', () => tryIt(call('copy', { id }), item.kind === 'video' ? '视频复制好了，去粘贴吧' : '复制好了，去粘贴吧'), 'main');
-  if (item.kind === 'video') {
+  add('copy', '复制', () => tryIt(call('copy', { id }), item.kind === 'video' ? '视频复制好了，去粘贴吧' : item.kind === 'gif' ? '动图复制好了，去粘贴吧' : '复制好了，去粘贴吧'), 'main');
+  if (item.kind !== 'image') {
     add('folder', '打开文件夹', () => tryIt(call('reveal', { id })), 'sq');
     return row;
   }
@@ -221,6 +221,7 @@ const abilities = [
   ['screen', '截全屏', '整个屏幕，直接复制好。'],
   ['long', '长截图', '一屏装不下的网页、聊天记录，往下滚着截，拼成一张。'],
   ['rec', '录屏', '录成视频，带电脑声音。再按一次截图快捷键就结束，直接能粘贴。'],
+  ['gif', '动图', '录成会动的图片，没有声音，发到聊天里直接就动。'],
   null,
   ['undo', '撤销', '画错了，退回一步。也可以按 Ctrl Z。'],
   ['save', '保存', '存成文件，同时也复制好了。'],

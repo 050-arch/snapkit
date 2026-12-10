@@ -133,6 +133,8 @@ public sealed class HomeBackendTests : IDisposable
         Assert.StartsWith(
             "https://shots.snapkit/" + Uri.EscapeDataString("最近截图") + "/" + Uri.EscapeDataString("snapkit 截图 1.png"),
             image);
+        Add(CaptureFolders.Recordings, "snapkit 动图 1.gif");
+        Assert.Contains((await Call("state")).GetProperty("items").EnumerateArray(), i => i.GetProperty("kind").GetString() == "gif");
         Assert.Contains(items, i => i.GetProperty("url").GetString()!.StartsWith("https://videos.snapkit/", StringComparison.Ordinal));
     }
 

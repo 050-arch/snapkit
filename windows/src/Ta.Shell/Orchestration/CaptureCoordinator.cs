@@ -277,7 +277,7 @@ public sealed class CaptureCoordinator
             }
 
             // snapkit V2：工具栏的“录屏”——录制当前选区。同样不记为“上次动作”。
-            if (action == CaptureQuickAction.Record)
+            if (action is CaptureQuickAction.Record or CaptureQuickAction.RecordGif)
             {
                 ResolveOverlay().Dismiss();
                 if (_recording is null)
@@ -286,7 +286,7 @@ public sealed class CaptureCoordinator
                     return CaptureOutcome.Failed("录屏不可用");
                 }
 
-                return await RunRecordingAsync(_recording, selection, token);
+                return await RunRecordingAsync(_recording, selection, action == CaptureQuickAction.RecordGif, token);
             }
 
             _settings?.Write(SettingKeys.LastPostCaptureQuickAction, action.RawValue());
@@ -438,7 +438,7 @@ public sealed class CaptureCoordinator
     }
 
     /// <summary>snapkit 主界面的“录屏”：框选后直接开始录。</summary>
-    public Task<CaptureOutcome> StartRecordingAsync(CancellationToken cancellationToken = default)
+    public Task<CaptureOutcome> StartRecordingAsync(bool gif = false, CancellationToken cancellationToken = default)
     {
         if (_recording is not { IsRecording: false } session)
         {
@@ -447,7 +447,7 @@ public sealed class CaptureCoordinator
         }
 
         return StartOnSelectionAsync(
-            "录屏", (selection, _, token) => RunRecordingAsync(session, selection, token), cancellationToken);
+            gif ? "动图" : "录屏", (selection, _, token) => RunRecordingAsync(session, selection, gif, token), cancellationToken);
     }
 
     /// <summary>snapkit 主界面的“截全屏”：不用框选，鼠标所在的屏幕直接复制。</summary>
@@ -624,20 +624,22 @@ public sealed class CaptureCoordinator
     private async Task<CaptureOutcome> RunRecordingAsync(
         IScreenRecordingSession session,
         CaptureSelection selection,
+        bool gif,
         CancellationToken cancellationToken)
     {
-        var outcome = await session.RunAsync(selection, cancellationToken);
+        var what = gif ? "动图" : "录屏";
+        var outcome = await session.RunAsync(selection, gif, cancellationToken);
 
         if (outcome.WasCancelled)
         {
-            Show(ResultBarKind.Warning, "已取消录屏", "录到的内容已删除", autoHide: true);
+            Show(ResultBarKind.Warning, $"已取消{what}", "录到的内容已删除", autoHide: true);
             return CaptureOutcome.Cancelled();
         }
 
         if (outcome.FailureMessage is { } failure || outcome.Path is not { } path)
         {
-            Show(ResultBarKind.Failure, "录屏失败", outcome.FailureMessage ?? "没有生成视频文件", autoHide: false);
-            return CaptureOutcome.Failed("录屏失败");
+            Show(ResultBarKind.Failure, $"{what}失败", outcome.FailureMessage ?? "没有生成文件", autoHide: false);
+            return CaptureOutcome.Failed($"{what}失败");
         }
 
         var copied = true;
@@ -651,10 +653,10 @@ public sealed class CaptureCoordinator
             copied = false;
         }
 
-        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {DescribeSound(outcome)} · {Path.GetFileName(path)}"
+        var detail = $"{outcome.Width} × {outcome.Height} · {FormatDuration(outcome.Duration)} · {(gif ? FormatSize(path) : DescribeSound(outcome))} · {Path.GetFileName(path)}"
                      + (copied ? " · 已复制，可直接粘贴" : "");
-        Show(ResultBarKind.Success, "录屏已保存", detail, autoHide: true);
-        return CaptureOutcome.Completed("录屏已保存");
+        Show(ResultBarKind.Success, $"{what}已保存", detail, autoHide: true);
+        return CaptureOutcome.Completed($"{what}已保存");
     }
 
     /// <summary>“含电脑声音和麦克风”“含电脑声音（麦克风：没有找到麦克风）”“无声音（未开启声音）”…</summary>
@@ -670,6 +672,12 @@ public sealed class CaptureCoordinator
 
         var note = outcome.AudioNote ?? (sound == "无声音" ? "未录到" : null);
         return note is null ? sound : $"{sound}（{note}）";
+    }
+
+    private static string FormatSize(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists ? $"{file.Length / 1048576.0:0.0} MB" : "动图";
     }
 
     public static string FormatDuration(TimeSpan duration) =>

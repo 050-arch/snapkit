@@ -209,6 +209,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 return;
             }
 
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseDown(point);
+                return;
+            }
+
             if (_tool == EditorTool.Number)
             {
                 AppendOperation(AnnotationOperation.CreateNumber(new AnnotationNumberOperation(
@@ -226,6 +232,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool == EditorTool.Text)
             {
                 TextMouseMove(ImagePointOf(e));
+                return;
+            }
+
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseMove(ImagePointOf(e));
                 return;
             }
 
@@ -250,6 +262,12 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
             if (_tool == EditorTool.Text && e.Button == WinForms.MouseButtons.Left)
             {
                 TextMouseUp(ImagePointOf(e));
+                return;
+            }
+
+            if (_tool == EditorTool.Emoji)
+            {
+                EmojiMouseUp(ImagePointOf(e));
                 return;
             }
 
@@ -330,6 +348,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         {
             e.Graphics.TranslateTransform(-Kept.X, -Kept.Y);
             PaintText(e.Graphics);
+            PaintEmoji(e.Graphics);
             if (_dragStart is null || _dragCurrent is null || _displayImage is null)
             {
                 return;
@@ -428,7 +447,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
                 _ when operation.Arrow is { } arrow => DistanceToSegment(point, arrow.Start, arrow.End) <= radius + arrow.LineWidth / 2,
                 _ when operation.Stroke is { } stroke => stroke.Points.Length > 0 &&
                     stroke.Points.Any(p => Distance(point, p) <= radius + stroke.LineWidth / 2),
-                _ when operation.Text is not null => InRect(AnnotationGeometry.Bounds(operation)),
+                _ when operation.Text is not null || operation.Sticker is not null => InRect(AnnotationGeometry.Bounds(operation)),
                 _ when operation.Number is { } number => Distance(point, number.Center) <= number.Diameter / 2 + radius,
                 _ when operation.Mosaic is not null => AnnotationGeometry.Hit(operation, point.X, point.Y, radius),
                 _ when operation.Blur is { } blur => InRect(blur.Rect),
@@ -605,6 +624,7 @@ public sealed partial class InlineAnnotationEditor : IAnnotationEditor
         Pen,
         Highlighter,
         Text,
+        Emoji,
         Number,
         Mosaic,
         MosaicBrush,

@@ -134,7 +134,7 @@ public sealed partial class InlineAnnotationEditor
             }
 
             _tip.SetToolTip(_bar, part is { } p ? ToolbarPainter.TipOf(p)
-                : _tool != EditorTool.Text && color >= 0 ? ToolbarPainter.MosaicTips[color]
+                : _session.ActiveTool == AnnotationTool.Mosaic && color >= 0 ? ToolbarPainter.MosaicTips[color]
                 : null);
             (_hoverPart, _hoverColor, _hoverSize) = (part, color, size);
             _bar.Invalidate();
@@ -167,13 +167,17 @@ public sealed partial class InlineAnnotationEditor
                     _menuView.Invalidate();
                     break;
                 case null when _barLayout.HitColor(x, y) is >= 0 and var color:
-                    if (_tool == EditorTool.Text)
+                    switch (_session.ActiveTool)
                     {
-                        _session.SelectColor(color);
-                    }
-                    else
-                    {
-                        _session.SelectMosaicStrength(color);
+                        case AnnotationTool.Mosaic:
+                            _session.SelectMosaicStrength(color);
+                            break;
+                        case AnnotationTool.Emoji:
+                            _session.SelectEmoji(color);
+                            break;
+                        default:
+                            _session.SelectColor(color);
+                            break;
                     }
 
                     break;
@@ -427,6 +431,72 @@ public sealed partial class InlineAnnotationEditor
             {
                 g.DrawImage(live.Image, live.At);
             }
+        }
+
+        // ── 表情 ─────────────────────────────────────────────────────
+
+        private bool OnEmoji(AnnotationPoint point, out int index)
+        {
+            index = _session.HitTest(point.X, point.Y) ?? -1;
+            return index >= 0 && _session.Operations[index].Sticker is not null;
+        }
+
+        /// <summary>点在表情上是拖它，点别处是贴一个新的（贴完不松手也能接着拖）。</summary>
+        private void EmojiMouseDown(AnnotationPoint point)
+        {
+            _moveStart = point;
+            if (OnEmoji(point, out var hit))
+            {
+                _session.Select(hit);
+                _session.BeginMove();
+            }
+            else
+            {
+                _session.AddSticker(point.X, point.Y);
+                _session.BeginMove();
+            }
+
+            RenderToDisplay();
+        }
+
+        private void EmojiMouseMove(AnnotationPoint point)
+        {
+            if (_session.IsMoving)
+            {
+                _session.Move(point.X - _moveStart.X, point.Y - _moveStart.Y);
+                _canvas.Invalidate();
+            }
+            else
+            {
+                _canvas.Cursor = OnEmoji(point, out _) ? WinForms.Cursors.SizeAll : WinForms.Cursors.Cross;
+            }
+        }
+
+        private void EmojiMouseUp(AnnotationPoint point)
+        {
+            if (_session.IsMoving)
+            {
+                _session.EndMove(point.X - _moveStart.X, point.Y - _moveStart.Y);
+                RenderToDisplay();
+            }
+        }
+
+        private void PaintEmoji(Drawing.Graphics g)
+        {
+            if (_tool != EditorTool.Emoji || _session.Selected is not { Sticker: { } sticker } selected)
+            {
+                return;
+            }
+
+            var b = AnnotationGeometry.Bounds(selected);
+            var size = (int)Math.Round(sticker.Size);
+            if (_session.IsMoving && ToolbarPainter.EmojiImage(sticker.Emoji, size) is { } image)
+            {
+                g.DrawImage(image, (float)b.X, (float)b.Y, size, size);
+            }
+
+            using var pen = new Drawing.Pen(TextView.FrameColor, 1) { DashStyle = Drawing.Drawing2D.DashStyle.Dash };
+            g.DrawRectangle(pen, (float)b.X - 3, (float)b.Y - 3, (float)b.Width + 6, (float)b.Height + 6);
         }
 
         // ── 马赛克预览 ───────────────────────────────────────────────

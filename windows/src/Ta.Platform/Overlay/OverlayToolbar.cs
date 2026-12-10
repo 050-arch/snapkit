@@ -29,6 +29,7 @@ public enum ToolbarIcon
     FullScreen,
     LongCapture,
     Record,
+    Gif,
     Beautify,
     Save,
     Pin,
@@ -842,6 +843,19 @@ internal static class ToolbarPainter
                 using (var dot = new SolidBrush(overrideColor ?? RecordColor))
                 {
                     g.FillEllipse(dot, x + 6, y + 6, 8, 8);
+                }
+
+                break;
+
+            case ToolbarIcon.Gif:
+                // 胶片
+                g.DrawRectangle(pen, x + 2.5f, y + 4.5f, 15, 11);
+                g.DrawLine(pen, P(6.5f, 4.5f), P(6.5f, 15.5f));
+                g.DrawLine(pen, P(13.5f, 4.5f), P(13.5f, 15.5f));
+                foreach (var line in new[] { 8.2f, 11.8f })
+                {
+                    g.DrawLine(pen, P(2.5f, line), P(6.5f, line));
+                    g.DrawLine(pen, P(13.5f, line), P(17.5f, line));
                 }
 
                 break;

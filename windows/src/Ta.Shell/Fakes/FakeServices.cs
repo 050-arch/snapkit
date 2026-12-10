@@ -625,6 +625,12 @@ public sealed class FakeLongCaptureSession : ILongCaptureSession
 
     public List<CaptureSelection> Calls { get; } = new();
 
+    public bool IsActive { get; set; }
+
+    public int FinishRequests { get; private set; }
+
+    public void RequestFinish() => FinishRequests++;
+
     public Task<LongCaptureOutcome> RunAsync(
         CaptureSelection selection,
         CancellationToken cancellationToken = default)

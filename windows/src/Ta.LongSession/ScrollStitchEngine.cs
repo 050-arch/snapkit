@@ -16,22 +16,12 @@ public interface IScrollStitchEngine
     FrameDisposition Append(
         RgbaBitmap bitmap,
         ScrollConstraint constraint = ScrollConstraint.Any,
-        int? preferredPixelShift = null);
-
-    FrameDisposition AppendFallback(RgbaBitmap bitmap, int requestedSignedPixelShift);
-
-    FrameDisposition AppendTerminal(RgbaBitmap bitmap, int? preferredPixelShift = null);
-
-    bool AdjustSegment(Guid id, int pixelDelta);
-
-    IReadOnlyList<StitchSegment> Segments { get; }
+        int minimumShift = 0);
 
     int OutputPixelHeight { get; }
 
-    int FrameCount { get; }
-
-    /// <summary>低置信度接缝数量（对应 Mac: lowConfidenceCount）。</summary>
-    int LowConfidenceCount { get; }
+    /// <summary>当前长图由哪些条带组成（预览用）。</summary>
+    IReadOnlyList<(RgbaBitmap Frame, int SourceY, int Height)> Strips { get; }
 
     IReadOnlyList<RgbaBitmap> MakeImages(int maximumPixelHeight = ScrollingImageStitcher.DefaultMaximumPartPixelHeight);
 }
@@ -52,42 +42,17 @@ public sealed class BitmapStitchEngine : IScrollStitchEngine
 
     public void Reset() => _capture.Reset();
 
-    public FrameDisposition Append(RgbaBitmap bitmap, ScrollConstraint constraint, int? preferredPixelShift)
+    public FrameDisposition Append(RgbaBitmap bitmap, ScrollConstraint constraint, int minimumShift)
     {
         var frame = new BitmapStitchFrame { Bitmap = bitmap };
-        return _capture.Stitcher.Append(frame, constraint, preferredPixelShift);
+        return _capture.Stitcher.Append(frame, constraint, minimumShift: minimumShift);
     }
-
-    public FrameDisposition AppendFallback(RgbaBitmap bitmap, int requestedSignedPixelShift) =>
-        _capture.AppendFallback(bitmap, requestedSignedPixelShift);
-
-    public FrameDisposition AppendTerminal(RgbaBitmap bitmap, int? preferredPixelShift) =>
-        _capture.AppendTerminal(bitmap, preferredPixelShift);
-
-    public bool AdjustSegment(Guid id, int pixelDelta) => _capture.Stitcher.AdjustSegment(id, pixelDelta);
-
-    public IReadOnlyList<StitchSegment> Segments => _capture.Stitcher.Segments;
 
     public int OutputPixelHeight => _capture.Stitcher.OutputPixelHeight;
 
-    public int FrameCount => _capture.Stitcher.FrameCount;
-
-    public int LowConfidenceCount
-    {
-        get
-        {
-            var count = 0;
-            foreach (var issue in _capture.Stitcher.QualityIssues)
-            {
-                if (issue is LowConfidenceIssue)
-                {
-                    count++;
-                }
-            }
-
-            return count;
-        }
-    }
+    public IReadOnlyList<(RgbaBitmap Frame, int SourceY, int Height)> Strips => _capture.Stitcher.MakeStrips()
+        .Select(strip => (((BitmapStitchFrame)strip.Frame).Bitmap, strip.SourceY, strip.Height))
+        .ToList();
 
     public IReadOnlyList<RgbaBitmap> MakeImages(int maximumPixelHeight) =>
         _capture.ComposeParts(maximumPixelHeight);

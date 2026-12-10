@@ -4,866 +4,433 @@ using Ta.Core.LongCapture;
 
 namespace Ta.LongSession;
 
-/// <summary>会话选项。</summary>
-public sealed class LongCaptureSessionOptions
-{
-    /// <summary>源应用进程 ID（对应 Mac: CaptureSelection.sourceApplicationProcessID）。</summary>
-    public int? SourceProcessId { get; init; }
-
-    /// <summary>目标显示器 ID；为空时按选区所在显示器解析。</summary>
-    public int? DisplayId { get; init; }
-
-    /// <summary>滚动驱动策略。</summary>
-    public ScrollStrategy ScrollStrategy { get; init; } = ScrollStrategy.Auto;
-}
-
-/// <summary>会话完成结果。对应 Mac: ScrollingCaptureSessionOutcome.completed。</summary>
-public sealed record LongCaptureSessionResult(
-    IReadOnlyList<RgbaBitmap> Images,
-    int AcceptedFrames,
-    int SkippedFrames,
-    int ReviewedSeams);
+/// <summary>会话完成结果。</summary>
+public sealed record LongCaptureSessionResult(IReadOnlyList<RgbaBitmap> Images, int AcceptedFrames, int SkippedFrames);
 
 /// <summary>
-/// 滚动长截图会话控制器。
+/// 长截图会话（snapkit 重写，对标微信）。
 ///
-/// 逐行对应 Mac 版 ScrollingCaptureSessionController.swift：
-/// 状态机判定全部委托给 <see cref="AutoScrollSessionLogic"/>（纯逻辑、可单测），
-/// 本类只负责 I/O 编排 —— 捕获、驱动滚动、更新 HUD、走接缝复查。
+/// 默认由用户自己滚：每 0.1 秒截一次选区，和上一段接得上就拼到长图下面，预览实时变长；
+/// 接不上（滚太快）就提示往回滚一点，基准还是上一段，滚回来自然接上。点“完成”直接出图。
+/// “自动滚动”代替用户滚滚轮：滚一步、等画面停稳、拼上，再滚下一步，画面不再变化就是到底。
 ///
-/// 所有可变状态都在 <c>_lock</c> 保护下；HUD 按钮回调（HUD 线程）与
-/// 捕获循环（后台 Task）都经由该锁同步。
+/// 上游的做法是一开始就自动滚（而且滚不动，见 <see cref="MouseWheelDriver"/>），完成后还要先过一个
+/// “接缝复查”窗口；那套已经删掉，接缝改为逐像素校准，不需要人工修。
 /// </summary>
 public sealed class LongCaptureSessionController : IDisposable
 {
-    private readonly object _lock = new();
+    /// <summary>单张长图的最大高度，再长就分成几张。</summary>
+    public const int MaximumImageHeight = 30_000;
 
-    // 依赖（可注入，便于测试）
+    private const int TickMilliseconds = 100;
+
+    /// <summary>滚动动画途中，位移超过选区高度的这么多才收一帧；停稳后不限。</summary>
+    private const double MovingCommitFraction = 0.25;
+
+    /// <summary>自动滚动每步的目标位移（占选区高度），留足重叠才接得上。</summary>
+    private const double AutoStepFraction = 0.4;
+    private const int MaximumNotches = 8;
+
+    /// <summary>滚一步之后至少等这么久再看结果；每次没动静再多等一些，给网页加载留时间。</summary>
+    private const double AutoSettleSeconds = 0.25;
+    private const double AutoRetryExtraSeconds = 0.4;
+
+    /// <summary>页面一直在动（视频、动画）时，最多等这么久。</summary>
+    private const double AutoMaximumWaitSeconds = 3;
+
+    /// <summary>连续这么多步没动静就是到底了。</summary>
+    private const int BottomConfirmations = 3;
+
+    /// <summary>自动滚动连续接不上几次就停，交还给用户。</summary>
+    private const int MaximumAutoMisses = 3;
+
+    private readonly object _lock = new();
     private readonly IScreenCapture _capture;
     private readonly IScrollStitchEngine _stitcher;
-    private readonly IAutoScrollDriver _driver;
+    private readonly IWheelDriver _wheel;
     private readonly ILongCaptureHud _hud;
-    private readonly ISeamReviewView _seamReview;
     private readonly IClock _clock;
-    private readonly IDelay _delay;
+    private readonly ViewportMotionDetector _motion = new();
 
-    // 会话状态
     private CancellationTokenSource? _cts;
-    private Task? _loopTask;
+    private Task? _loop;
     private CaptureSelection _selection;
-    private LongCaptureSessionOptions _options = new();
-    private ScrollTarget? _scrollTarget;
-    private ScrollProgress? _pendingScrollProgress;
-    private int _expectedScrollDistancePoints;
-    private readonly AutoScrollProgressTracker _tracker = new(AutoScrollSessionLogic.MaximumAttemptsWithoutProgress);
-    private double _nextAutoScrollDate = AutoScrollSessionLogic.DistantPast;
-    private double _autoScrollSettleDeadline = AutoScrollSessionLogic.DistantPast;
-    private int _bottomConfirmationCount;
-    private int _acceptedFrames;
-    private int _skippedFrames;
-    private bool _isPaused;
-    private bool _isFinishing;
-    private bool _isAutoScrolling;
-    private bool _started;
-    private bool _disposed;
-    private string _hudStatus = "正在采集第一帧…";
-    private bool _hudStatusSticky;
-    private readonly ViewportMotionDetector _viewportMotion = new();
-    private readonly ViewportMotionDetector _bottomFrameMotion = new();
     private int _displayId;
+    private bool _active;
+    private bool _disposed;
+
+    private int _accepted;
+    private int _skipped;
+    private LongCaptureHint _hint;
+
+    /// <summary>画面停稳后已经看过一次，再动之前不用重复匹配。</summary>
+    private bool _stillFrameSeen;
+
+    // 自动滚动
+    private bool _auto;
+    private bool _awaitingScroll;
+    private bool _undoingScroll;
+    private double _scrolledAt;
+    private int _notches;
+    private int _idleScrolls;
+    private int _autoMisses;
 
     public LongCaptureSessionController(
         IScreenCapture capture,
         IScrollStitchEngine? stitcher = null,
-        IAutoScrollDriver? driver = null,
+        IWheelDriver? wheel = null,
         ILongCaptureHud? hud = null,
-        ISeamReviewView? seamReview = null,
-        IClock? clock = null,
-        IDelay? delay = null)
+        IClock? clock = null)
     {
         _capture = capture ?? throw new ArgumentNullException(nameof(capture));
         _stitcher = stitcher ?? new BitmapStitchEngine();
-        _driver = driver ?? new UiaAutoScrollDriver();
+        _wheel = wheel ?? new MouseWheelDriver();
         _hud = hud ?? new LongCaptureHud();
-        _seamReview = seamReview ?? new SeamReviewWindow();
         _clock = clock ?? new StopwatchClock();
-        _delay = delay ?? new TaskDelay();
+        _hud.ButtonPressed += OnHudButton;
     }
 
-    /// <summary>完成（含接缝复查后的导出）。</summary>
     public event Action<LongCaptureSessionResult>? Completed;
 
-    /// <summary>用户取消。</summary>
     public event Action? Cancelled;
 
-    /// <summary>失败（捕获/拼接异常）。</summary>
     public event Action<string>? Failed;
 
-    /// <summary>开始会话。对应 Mac: start(selection:completion:)（:46-79）。</summary>
-    public void Start(CaptureSelection selection, LongCaptureSessionOptions? options = null)
+    public void Start(CaptureSelection selection)
     {
-        // 先取消旧会话（不持锁 —— CancelLoop 要等旧循环任务退出，而循环任务需要锁）。
-        if (_started)
-        {
-            CancelCore();
-        }
+        Begin(selection);
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        _loop = Task.Run(() => LoopAsync(cts.Token));
+    }
 
+    /// <summary>初始化并显示控制条，不启动采集循环（测试自己调 <see cref="Tick"/>）。</summary>
+    internal void Begin(CaptureSelection selection)
+    {
         lock (_lock)
         {
-            _started = true;
             _stitcher.Reset();
-            _viewportMotion.Reset();
-            _bottomFrameMotion.Reset();
-            _acceptedFrames = 0;
-            _skippedFrames = 0;
-            _isPaused = false;
-            _isFinishing = false;
-            _isAutoScrolling = false;
-            _tracker.Begin();
+            _motion.Reset();
             _selection = selection;
-            _options = options ?? new LongCaptureSessionOptions();
-            _scrollTarget = null;
-            _pendingScrollProgress = null;
-            _expectedScrollDistancePoints = AutoScrollSessionLogic.RecommendedScrollDistance(selection.GlobalRect.Height);
-            _bottomConfirmationCount = 0;
-            _nextAutoScrollDate = AutoScrollSessionLogic.DistantPast;
-            _autoScrollSettleDeadline = AutoScrollSessionLogic.DistantPast;
-            _hudStatus = "正在采集第一帧…";
-            _hudStatusSticky = false;
-            _displayId = ResolveDisplayId(selection, _options);
+            _displayId = ResolveDisplayId(selection);
+            _accepted = 0;
+            _skipped = 0;
+            _hint = LongCaptureHint.ScrollDown;
+            _stillFrameSeen = false;
+            _auto = false;
+            _active = true;
         }
 
-        _hud.ButtonPressed -= OnHudButton;
-        _hud.ButtonPressed += OnHudButton;
         _hud.Start(selection);
-
-        // Mac 版在 HUD 显示后立即尝试 beginAutoScroll（:69-73）。
-        BeginAutoScrollCore();
-
-        _cts = new CancellationTokenSource();
-        _loopTask = Task.Run(() => CaptureLoopAsync(_cts.Token), _cts.Token);
     }
 
-    /// <summary>取消会话。对应 Mac: cancel(notify:)（:520-533）。</summary>
-    public void Cancel()
-    {
-        lock (_lock)
-        {
-            if (!_started || _isFinishing)
-            {
-                return;
-            }
-
-            _isFinishing = true;
-        }
-
-        CancelCore();
-        Raise(Cancelled);
-    }
-
-    /// <summary>完成并保存：走接缝复查，或直接导出。对应 Mac: finish()（:467-494）。</summary>
+    /// <summary>完成：停止采集，合成长图。</summary>
     public void Finish()
     {
         lock (_lock)
         {
-            if (!_started || _isFinishing)
+            if (!_active || _accepted == 0)
             {
                 return;
             }
 
-            _isFinishing = true;
+            _active = false;
         }
 
-        CancelLoop();
-        _hud.Close();
-
-        bool hasSegments;
-        lock (_lock)
+        // 合成长图要一点时间，别卡在控制条的窗口线程上。
+        Task.Run(() =>
         {
-            hasSegments = _stitcher.Segments.Count > 0;
-        }
-
-        if (hasSegments)
-        {
-            PresentSeamReview();
-            return;
-        }
-
-        IReadOnlyList<RgbaBitmap> images;
-        lock (_lock)
-        {
+            Stop();
+            LongCaptureSessionResult result;
             try
             {
-                images = _stitcher.MakeImages(SeamReviewWindow.ExportMaximumPixelHeight);
+                lock (_lock)
+                {
+                    result = new LongCaptureSessionResult(
+                        _stitcher.MakeImages(MaximumImageHeight), _accepted, _skipped);
+                    _stitcher.Reset();
+                }
             }
-            catch (StitchException ex)
+            catch (Exception error)
             {
-                FailCore(ex.Message);
+                Failed?.Invoke(error.Message);
                 return;
             }
-        }
 
-        Complete(images, 0);
+            Completed?.Invoke(result);
+        });
     }
 
-    /// <summary>暂停 / 继续。对应 Mac: togglePause()（:422-431）。</summary>
-    public void TogglePause()
+    public void Cancel()
     {
         lock (_lock)
         {
-            if (!_started || _isFinishing)
+            if (!_active)
             {
                 return;
             }
 
-            _isPaused = !_isPaused;
-            if (!_isPaused && _isAutoScrolling)
-            {
-                _tracker.Begin();
-                _nextAutoScrollDate = _clock.Now();
-                _autoScrollSettleDeadline = AutoScrollSessionLogic.DistantPast;
-            }
-
-            SetHudStatus(_isPaused ? "已暂停，可检查内容" : "继续上下滚动", sticky: true);
-            PushHudStateLocked();
+            _active = false;
         }
+
+        Task.Run(() =>
+        {
+            Stop();
+            Cancelled?.Invoke();
+        });
     }
 
-    /// <summary>自动滚动开关。对应 Mac: toggleAutoScroll()（:433-451）。</summary>
     public void ToggleAutoScroll()
     {
         lock (_lock)
         {
-            if (!_started || _isFinishing)
+            if (!_active)
             {
                 return;
             }
 
-            if (_isAutoScrolling)
+            if (_auto)
             {
-                _isAutoScrolling = false;
-                _tracker.Begin();
-                SetHudStatus("自动滚动已关闭，可继续手动滚动", sticky: true);
-                PushHudStateLocked();
-                return;
+                StopAuto(LongCaptureHint.Growing);
+            }
+            else
+            {
+                _auto = true;
+                _awaitingScroll = false;
+                _undoingScroll = false;
+                _notches = 1;
+                _idleScrolls = 0;
+                _autoMisses = 0;
+                _hint = LongCaptureHint.AutoScrolling;
+
+                // 鼠标这时在按钮上；移到页面中间滚轮才滚得到它。只移这一次，之后不跟用户抢鼠标。
+                _wheel.MoveCursorTo(_selection.GlobalRect);
             }
 
-            BeginAutoScrollCore();
-            PushHudStateLocked();
+            PushHud(preview: false);
         }
     }
 
-    // ── 捕获循环（逐行对应 Mac: captureLoop :81-267） ──────────────
-
-    private async Task CaptureLoopAsync(CancellationToken cancellationToken)
+    private async Task LoopAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            bool paused;
-            bool finishing;
-            lock (_lock)
-            {
-                paused = _isPaused;
-                finishing = _isFinishing;
-            }
-
-            if (!paused && !finishing)
-            {
-                try
-                {
-                    await CaptureTickAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    FailCore(ex.Message);
-                    return;
-                }
-            }
-
-            bool autoScrolling;
-            lock (_lock)
-            {
-                autoScrolling = _isAutoScrolling;
-            }
-
-            var loopDelay = autoScrolling
-                ? AutoScrollSessionLogic.StandardAutoScrollDelayMilliseconds
-                : AutoScrollSessionLogic.ManualCaptureLoopDelayMilliseconds;
-
             try
             {
-                await _delay.Delay(loopDelay, cancellationToken).ConfigureAwait(false);
+                Tick();
+                await Task.Delay(TickMilliseconds, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
+            catch (Exception error)
+            {
+                lock (_lock)
+                {
+                    if (!_active)
+                    {
+                        return;
+                    }
+
+                    _active = false;
+                }
+
+                _hud.Close();
+                Failed?.Invoke(error.Message);
+                return;
+            }
         }
     }
 
-    private async Task CaptureTickAsync(CancellationToken cancellationToken)
+    /// <summary>截一次选区并处理。</summary>
+    internal void Tick()
     {
-        var selection = _selection;
-
-        // 每 tick 重新冻结整屏（页面在滚动，缓存帧无意义）。
-        var frozen = _capture.CaptureDisplay(_displayId, selection.BackingScaleFactor);
-        var image = _capture.CropFrozen(frozen, selection);
-
-        // 灰度采样只算一次 —— 匹配器、视口运动、底部运动检测共用。
-        var sample = image.ToGrayscale(
-            BitmapStitchFrame.DefaultSampleWidth,
-            BitmapStitchFrame.DefaultSampleHeight);
-
-        var motion = _viewportMotion.Compare(sample);
-
-        int requestedPixelShift;
-        ScrollConstraint constraint;
-        int? preferredShift;
-        lock (_lock)
-        {
-            requestedPixelShift = (int)Math.Round(
-                Math.Max(1, _expectedScrollDistancePoints) * selection.BackingScaleFactor);
-            constraint = _isAutoScrolling ? ScrollConstraint.DownwardOnly : ScrollConstraint.Any;
-            preferredShift = _isAutoScrolling ? requestedPixelShift : null;
-        }
-
-        var disposition = _stitcher.Append(image, constraint, preferredShift);
-
-        bool autoScrolling;
-        lock (_lock)
-        {
-            autoScrolling = _isAutoScrolling;
-        }
-
-        if (autoScrolling)
-        {
-            disposition = await AutoScrollStepAsync(image, sample, disposition, motion, requestedPixelShift)
-                .ConfigureAwait(false);
-        }
+        var image = _capture.CropFrozen(
+            _capture.CaptureDisplay(_displayId, _selection.BackingScaleFactor), _selection);
+        var sample = image.ToGrayscale(BitmapStitchFrame.DefaultSampleWidth, BitmapStitchFrame.DefaultSampleHeight);
 
         lock (_lock)
         {
-            switch (disposition)
+            if (!_active)
             {
-                case FrameDisposition.FirstFrame:
-                    _acceptedFrames = 1;
-                    _viewportMotion.Commit(sample);
-                    break;
-                case FrameDisposition.Appended:
-                    _acceptedFrames++;
-                    _viewportMotion.Commit(sample);
-                    break;
-                case FrameDisposition.Duplicate:
-                    break;
-                case FrameDisposition.Rejected:
-                    _skippedFrames++;
-                    break;
+                return;
             }
 
-            UpdateHudLocked();
+            var motion = _motion.Compare(sample);
+            _motion.Commit(sample);
+            var still = motion is { HasReference: true, IsStationary: true };
+            if (!still)
+            {
+                _stillFrameSeen = false;
+            }
+
+            if (_accepted == 0)
+            {
+                _stitcher.Append(image);
+                _accepted = 1;
+                PushHud(preview: true);
+                return;
+            }
+
+            if (_auto)
+            {
+                AutoTick(image, still);
+            }
+            else
+            {
+                ManualTick(image, still);
+            }
         }
     }
 
-    /// <summary>
-    /// 自动滚动单步。逐行对应 Mac captureLoop 的 isAutoScrolling 分支（:97-243）。
-    /// </summary>
-    private async Task<FrameDisposition> AutoScrollStepAsync(
-        RgbaBitmap image,
-        GrayscaleFrame sample,
-        FrameDisposition disposition,
-        ViewportMotionMeasurement motion,
-        int requestedPixelShift)
+    private void ManualTick(RgbaBitmap image, bool still)
     {
+        if (still && _stillFrameSeen)
+        {
+            return;
+        }
+
+        _stillFrameSeen = still;
+
+        var disposition = Append(image, still ? 0 : (int)(image.Height * MovingCommitFraction));
+        switch (disposition)
+        {
+            case FrameDisposition.Appended:
+                _hint = LongCaptureHint.Growing;
+                break;
+
+            case FrameDisposition.Duplicate:
+                if (_hint == LongCaptureHint.LostTrack)
+                {
+                    _hint = LongCaptureHint.Growing;
+                }
+
+                break;
+
+            // 滚动途中接不上很正常（可能正往回滚），停稳了还接不上才提示。
+            case FrameDisposition.Rejected when still:
+                _skipped++;
+                _hint = LongCaptureHint.LostTrack;
+                break;
+
+            default:
+                return;
+        }
+
+        PushHud(preview: disposition == FrameDisposition.Appended);
+    }
+
+    private void AutoTick(RgbaBitmap image, bool still)
+    {
+        if (!_wheel.IsCursorOver(_selection.GlobalRect))
+        {
+            _hint = LongCaptureHint.AutoWaitingForCursor;
+            PushHud(preview: false);
+            return;
+        }
+
+        _hint = LongCaptureHint.AutoScrolling;
         var now = _clock.Now();
-
-        ScrollProgress? currentProgress;
-        ScrollTarget? target;
-        lock (_lock)
+        if (_awaitingScroll)
         {
-            target = _scrollTarget;
-        }
-
-        currentProgress = target is { } t ? _driver.ReadProgress(t) : null;
-
-        // 底部帧运动检测：只有 AX 报到底才启用（对应 Mac: :102-109）。
-        ViewportMotionMeasurement? bottomMotion;
-        if (currentProgress?.IsAtEnd == true)
-        {
-            bottomMotion = _bottomFrameMotion.Compare(sample);
-            _bottomFrameMotion.Commit(sample);
-        }
-        else
-        {
-            _bottomFrameMotion.Reset();
-            bottomMotion = null;
-        }
-
-        var observation = AutoScrollSessionLogic.AutoScrollObservation(disposition, motion);
-
-        ScrollProgress? progressBefore;
-        double settleDeadline;
-        lock (_lock)
-        {
-            _tracker.Observe(observation);
-            progressBefore = _pendingScrollProgress;
-            settleDeadline = _autoScrollSettleDeadline;
-
-            var resolution = AutoScrollSessionLogic.ResolveAutoScrollAttempt(
-                _tracker,
-                observation,
-                motion,
-                progressBefore,
-                currentProgress,
-                now,
-                settleDeadline);
-
-            switch (resolution)
+            var waited = now - _scrolledAt;
+            if (waited < AutoSettleSeconds + (_idleScrolls * AutoRetryExtraSeconds)
+                || (!still && waited < AutoMaximumWaitSeconds))
             {
-                case AutoScrollAttemptResolution.Waiting:
+                return;
+            }
+
+            _awaitingScroll = false;
+            var heightBefore = _stitcher.OutputPixelHeight;
+            switch (Append(image, 0))
+            {
+                case FrameDisposition.Appended:
+                    _idleScrolls = 0;
+                    _autoMisses = 0;
+                    _undoingScroll = false;
+                    AdjustStep(_stitcher.OutputPixelHeight - heightBefore, image.Height);
+                    PushHud(preview: true);
                     break;
 
-                case AutoScrollAttemptResolution.Progress:
-                    // 滚动条/视口运动已独立证明手势成功；接缝含糊时保留一帧
-                    // 保守的低置信度帧继续走，绝不因拼接质量停掉驱动。
-                    if (_tracker.HasPendingScroll)
+                case FrameDisposition.Duplicate:
+                    // 退回上一步之后画面本来就该和上一段一样，不算到底。
+                    if (_undoingScroll)
                     {
-                        switch (disposition)
-                        {
-                            case FrameDisposition.FirstFrame:
-                            case FrameDisposition.Appended:
-                                break;
-                            case FrameDisposition.Duplicate:
-                            case FrameDisposition.Rejected:
-                                // 最后一次手势常短于常规步长。等底部视口稳定后
-                                // 再测那段尾巴，而不是插入整幅回退帧。
-                                if (currentProgress?.IsAtEnd != true)
-                                {
-                                    disposition = _stitcher.AppendFallback(image, requestedPixelShift);
-                                }
-
-                                break;
-                        }
+                        _undoingScroll = false;
+                    }
+                    else if (++_idleScrolls >= BottomConfirmations)
+                    {
+                        StopAuto(LongCaptureHint.ReachedBottom);
+                        PushHud(preview: false);
+                        return;
                     }
 
-                    _tracker.FinishPendingWithProgress();
-                    _pendingScrollProgress = null;
-                    _expectedScrollDistancePoints =
-                        AutoScrollSessionLogic.RecommendedScrollDistance(_selection.GlobalRect.Height);
-                    _nextAutoScrollDate = now + AutoScrollSessionLogic.StandardAutoScrollDelay;
                     break;
 
-                case AutoScrollAttemptResolution.NoMovement:
-                    _tracker.FinishPendingWithoutProgress();
-                    _pendingScrollProgress = null;
-                    break;
-            }
-
-            // AX 可能先于平滑滚动/懒加载/布局完成就报最大值。连续两个底部帧
-            // 稳定后提交该终端视口 —— 保下那次短于常规步长的末次滚动。
-            if (currentProgress?.IsAtEnd == true
-                && bottomMotion?.HasReference == true
-                && bottomMotion?.IsStationary == true)
-            {
-                switch (disposition)
-                {
-                    case FrameDisposition.FirstFrame:
-                    case FrameDisposition.Appended:
-                        break;
-                    case FrameDisposition.Duplicate:
-                    case FrameDisposition.Rejected:
-                        disposition = _stitcher.AppendTerminal(image, requestedPixelShift);
-                        break;
-                }
-            }
-
-            _bottomConfirmationCount = AutoScrollSessionLogic.AdvanceBottomConfirmation(
-                _bottomConfirmationCount,
-                disposition,
-                bottomMotion,
-                currentProgress);
-
-            if (_isAutoScrolling
-                && _bottomConfirmationCount >= AutoScrollSessionLogic.RequiredBottomConfirmationFrames)
-            {
-                StopAutoScrollAtBottomLocked();
-            }
-        }
-
-        // ── 新手势 / 收尾决策（对应 Mac: :187-242） ──
-        bool shouldSendScroll = false;
-        bool retryWithSmallerStep = false;
-        bool stopAtBottom = false;
-        int scrollPixels = 0;
-        ScrollStrategy strategy;
-
-        lock (_lock)
-        {
-            strategy = _options.ScrollStrategy;
-
-            if (_isAutoScrolling
-                && !_tracker.HasPendingScroll
-                && now >= _nextAutoScrollDate)
-            {
-                var mode = _scrollTarget?.Mode ?? ScrollTargetMode.EventFallback;
-
-                if (_tracker.ShouldStop)
-                {
-                    if (AutoScrollSessionLogic.ShouldCompleteAfterNoProgress(_tracker, mode, currentProgress))
+                case FrameDisposition.Rejected:
+                    _skipped++;
+                    if (++_autoMisses >= MaximumAutoMisses)
                     {
-                        stopAtBottom = true;
+                        StopAuto(LongCaptureHint.LostTrack);
+                        PushHud(preview: false);
+                        return;
                     }
-                    else
-                    {
-                        // 视口看着静止，但被跟踪的滚动条仍说下面有内容。
-                        // 重新解析嵌套滚动区域、用更小步长重试，
-                        // 而不是错误地宣布采集完成。
-                        retryWithSmallerStep = true;
-                    }
-                }
-                else if (currentProgress?.IsAtEnd == true)
-                {
-                    // 底部信号之后不再开新手势 —— 完成由像素稳定性控制。
-                    _nextAutoScrollDate = AutoScrollSessionLogic.DistantFuture;
-                }
-                else
-                {
-                    scrollPixels = Math.Min(
-                        AutoScrollSessionLogic.RecommendedScrollDistance(_selection.GlobalRect.Height),
-                        Math.Max(AutoScrollSessionLogic.RetryScrollDistanceFloor, _expectedScrollDistancePoints));
-                    shouldSendScroll = true;
-                }
+
+                    // 这一步滚多了没接上：滚回去，下次滚小一点。
+                    _wheel.Scroll(-_notches);
+                    _notches = Math.Max(1, _notches / 2);
+                    _undoingScroll = true;
+                    _awaitingScroll = true;
+                    _scrolledAt = now;
+                    return;
             }
         }
 
-        if (stopAtBottom)
-        {
-            lock (_lock)
-            {
-                StopAutoScrollAtBottomLocked();
-            }
-        }
-        else if (retryWithSmallerStep)
-        {
-            lock (_lock)
-            {
-                _scrollTarget = _driver.ResolveTarget(_selection, _options.SourceProcessId);
-                _tracker.Begin();
-                _pendingScrollProgress = null;
-                _expectedScrollDistancePoints = Math.Max(
-                    AutoScrollSessionLogic.RetryScrollDistanceFloor,
-                    AutoScrollSessionLogic.RecommendedScrollDistance(_selection.GlobalRect.Height) / 2);
-                _nextAutoScrollDate = now + AutoScrollSessionLogic.StandardAutoScrollDelay;
-                SetHudStatus("滚动区域仍未到底，正在重新锁定并继续", sticky: true);
-                PushHudStateLocked();
-            }
-        }
-        else if (shouldSendScroll)
-        {
-            ScrollProgress? before = null;
-            ScrollTarget? targetForScroll;
-            lock (_lock)
-            {
-                targetForScroll = _scrollTarget;
-            }
+        _wheel.Scroll(_notches);
+        _awaitingScroll = true;
+        _scrolledAt = now;
+        PushHud(preview: false);
+    }
 
-            before = targetForScroll is { } t2 ? _driver.ReadProgress(t2) : null;
+    /// <summary>按实际滚了多少像素调整下一步滚几格。</summary>
+    private void AdjustStep(int scrolledPixels, int viewportHeight)
+    {
+        var pixelsPerNotch = Math.Max(1.0, scrolledPixels / (double)_notches);
+        _notches = Math.Clamp((int)(viewportHeight * AutoStepFraction / pixelsPerNotch), 1, MaximumNotches);
+    }
 
-            var posted = await _driver.PostDownwardScrollAsync(
-                _selection, targetForScroll, scrollPixels, strategy, CancellationToken.None)
-                .ConfigureAwait(false);
+    private void StopAuto(LongCaptureHint hint)
+    {
+        _auto = false;
+        _awaitingScroll = false;
+        _stillFrameSeen = true;
+        _hint = hint;
+    }
 
-            lock (_lock)
-            {
-                if (posted)
-                {
-                    _tracker.DidSendScroll();
-                    _pendingScrollProgress = before;
-                    _expectedScrollDistancePoints = scrollPixels;
-                    _nextAutoScrollDate = now + AutoScrollSessionLogic.StandardAutoScrollDelay;
-                    _autoScrollSettleDeadline = now + AutoScrollSessionLogic.MaximumAutoScrollSettleTime;
-                }
-                else
-                {
-                    _isAutoScrolling = false;
-                    SetHudStatus("无法向截图目标发送滚动事件，请检查目标窗口与辅助功能权限", sticky: true);
-                    PushHudStateLocked();
-                }
-            }
+    /// <summary>只往下接：往回滚时不动长图，滚回没截过的地方再继续。</summary>
+    private FrameDisposition Append(RgbaBitmap image, int minimumShift)
+    {
+        var disposition = _stitcher.Append(image, ScrollConstraint.DownwardOnly, minimumShift);
+        if (disposition == FrameDisposition.Appended)
+        {
+            _accepted++;
         }
 
         return disposition;
     }
 
-    // ── 内部状态转换 ──────────────────────────────────────────────
-
-    private void BeginAutoScrollCore()
+    private void PushHud(bool preview) => _hud.Update(new LongCaptureHudState
     {
-        lock (_lock)
-        {
-            var target = _driver.ResolveTarget(_selection, _options.SourceProcessId);
-            _scrollTarget = target;
-            _isAutoScrolling = true;
-            _tracker.Begin();
-            _nextAutoScrollDate = _clock.Now();
-            _autoScrollSettleDeadline = AutoScrollSessionLogic.DistantPast;
-            SetHudStatus(
-                target?.Mode == ScrollTargetMode.AccessibilityTracked
-                    ? "已锁定滚动区域，自动采集到真实底部"
-                    : "通用滚动模式，自动识别新增内容直到画面稳定",
-                sticky: true);
-            PushHudStateLocked();
-        }
-    }
-
-    private void StopAutoScrollAtBottomLocked()
-    {
-        _isAutoScrolling = false;
-        _tracker.Begin();
-        _pendingScrollProgress = null;
-        _bottomConfirmationCount = 0;
-        SetHudStatus("已到达滚动区域底部，内容采集完成", sticky: true);
-        PushHudStateLocked();
-    }
-
-    private void UpdateHudLocked()
-    {
-        var stickyFragments = new[]
-        {
-            "内容采集完成",
-            "已暂停",
-            "无法向截图目标发送滚动事件",
-            "滚动区域仍未到底，正在重新锁定并继续",
-            "自动滚动已关闭，可继续手动滚动",
-            "自动滚动需要辅助功能权限",
-            "截图区域已经失效，请重新开始长截图",
-        };
-
-        var hasSticky = _hudStatusSticky
-            && stickyFragments.Any(f => _hudStatus.Contains(f, StringComparison.Ordinal));
-
-        if (hasSticky)
-        {
-            PushHudStateLocked();
-            return;
-        }
-
-        _hudStatusSticky = false;
-        if (_acceptedFrames <= 1 && !_isAutoScrolling)
-        {
-            _hudStatus = "可手动上下滚动，也可开启自动滚动";
-        }
-        else if (_isAutoScrolling && _bottomConfirmationCount > 0)
-        {
-            _hudStatus = $"已到底，正在确认最终画面 · {_bottomConfirmationCount} / {AutoScrollSessionLogic.RequiredBottomConfirmationFrames}";
-        }
-        else if (_isAutoScrolling
-            && _tracker.NeedsMoreSettlingTime
-            && _clock.Now() < _autoScrollSettleDeadline)
-        {
-            _hudStatus = "页面仍在变化，等待稳定后继续";
-        }
-        else if (_isAutoScrolling && _tracker.AttemptsWithoutProgress > 0)
-        {
-            _hudStatus = $"等待页面响应 · 已重试 {_tracker.AttemptsWithoutProgress} / {_tracker.MaximumAttemptsWithoutProgress} 次";
-        }
-        else
-        {
-            _hudStatus = _isAutoScrolling
-                ? "自动滚动中，正在识别新增内容"
-                : "正在识别重叠区域与固定输入框";
-        }
-
-        PushHudStateLocked();
-    }
-
-    private void SetHudStatus(string status, bool sticky)
-    {
-        _hudStatus = status;
-        _hudStatusSticky = sticky;
-    }
-
-    private void PushHudStateLocked()
-    {
-        _hud.Update(new LongCaptureHudState
-        {
-            IsPaused = _isPaused,
-            IsAutoScrolling = _isAutoScrolling,
-            AcceptedFrames = _acceptedFrames,
-            SkippedFrames = _skippedFrames,
-            PixelHeight = _stitcher.OutputPixelHeight,
-            Status = _hudStatus,
-            FinishEnabled = _acceptedFrames > 0,
-        });
-    }
-
-    private void PresentSeamReview()
-    {
-        var segments = _stitcher.Segments
-            .Select(s => new SeamReviewRow(
-                s.Id, s.Direction, s.NewPixelHeight, s.Confidence, s.StableTopHeight, s.StableBottomHeight))
-            .ToList();
-
-        IReadOnlyList<RgbaBitmap> previewParts;
-        try
-        {
-            previewParts = _stitcher.MakeImages(SeamReviewWindow.PreviewMaximumPixelHeight);
-        }
-        catch (StitchException ex)
-        {
-            FailCore(ex.Message);
-            return;
-        }
-
-        var model = new SeamReviewModel
-        {
-            Segments = segments,
-            PreviewParts = previewParts,
-            OutputPixelHeight = _stitcher.OutputPixelHeight,
-            LowConfidenceCount = _stitcher.LowConfidenceCount,
-        };
-
-        _seamReview.Present(
-            model,
-            onAdjust: (id, delta) =>
-            {
-                lock (_lock)
-                {
-                    if (!_stitcher.AdjustSegment(id, delta))
-                    {
-                        return;
-                    }
-                }
-
-                RefreshSeamReview();
-            },
-            onConfirm: () =>
-            {
-                IReadOnlyList<RgbaBitmap> images;
-                lock (_lock)
-                {
-                    try
-                    {
-                        images = _stitcher.MakeImages(SeamReviewWindow.ExportMaximumPixelHeight);
-                    }
-                    catch (StitchException ex)
-                    {
-                        FailCore(ex.Message);
-                        return;
-                    }
-                }
-
-                Complete(images, segments.Count(s => s.IsLowConfidence));
-            },
-            onCancel: () =>
-            {
-                lock (_lock)
-                {
-                    _stitcher.Reset();
-                    _started = false;
-                }
-
-                Raise(Cancelled);
-            });
-    }
-
-    private void RefreshSeamReview()
-    {
-        SeamReviewModel model;
-        lock (_lock)
-        {
-            IReadOnlyList<RgbaBitmap> previewParts;
-            try
-            {
-                previewParts = _stitcher.MakeImages(SeamReviewWindow.PreviewMaximumPixelHeight);
-            }
-            catch (StitchException ex)
-            {
-                model = new SeamReviewModel { ErrorMessage = ex.Message };
-                _seamReview.Refresh(model);
-                return;
-            }
-
-            model = new SeamReviewModel
-            {
-                Segments = _stitcher.Segments
-                    .Select(s => new SeamReviewRow(
-                        s.Id, s.Direction, s.NewPixelHeight, s.Confidence,
-                        s.StableTopHeight, s.StableBottomHeight))
-                    .ToList(),
-                PreviewParts = previewParts,
-                OutputPixelHeight = _stitcher.OutputPixelHeight,
-                LowConfidenceCount = _stitcher.LowConfidenceCount,
-            };
-        }
-
-        _seamReview.Refresh(model);
-    }
-
-    private void Complete(IReadOnlyList<RgbaBitmap> images, int reviewedSeams)
-    {
-        int accepted;
-        int skipped;
-        lock (_lock)
-        {
-            accepted = _acceptedFrames;
-            skipped = _skippedFrames;
-            ReleaseCapturedFramesLocked();
-            _started = false;
-        }
-
-        Raise(() => Completed?.Invoke(
-            new LongCaptureSessionResult(images, accepted, skipped, reviewedSeams)));
-    }
-
-    private void FailCore(string message)
-    {
-        CancelCore();
-        Raise(() => Failed?.Invoke(message));
-    }
-
-    private void CancelLoop()
-    {
-        var cts = _cts;
-        _cts = null;
-        if (cts is not null)
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-
-        try
-        {
-            _loopTask?.Wait(TimeSpan.FromSeconds(2));
-        }
-        catch (AggregateException)
-        {
-            // 取消路径上的任务异常全部忽略。
-        }
-
-        _loopTask = null;
-    }
-
-    private void CancelCore()
-    {
-        CancelLoop();
-        _hud.Close();
-        _seamReview.Close();
-        ReleaseCapturedFramesLocked();
-    }
-
-    private void ReleaseCapturedFramesLocked()
-    {
-        _stitcher.Reset();
-        _viewportMotion.Reset();
-        _bottomFrameMotion.Reset();
-        _selection = default;
-        _scrollTarget = null;
-        _pendingScrollProgress = null;
-    }
+        Hint = _hint,
+        IsAutoScrolling = _auto,
+        PixelHeight = _stitcher.OutputPixelHeight,
+        FinishEnabled = _accepted > 0,
+        Preview = preview
+            ? LongCapturePreviewWindow.Shrink(
+                _stitcher.Strips, LongCapturePreviewWindow.ImageWidth, LongCapturePreviewWindow.ImageHeight)
+            : null,
+    });
 
     private void OnHudButton(HudButton button)
     {
@@ -871,9 +438,6 @@ public sealed class LongCaptureSessionController : IDisposable
         {
             case HudButton.AutoScroll:
                 ToggleAutoScroll();
-                break;
-            case HudButton.Pause:
-                TogglePause();
                 break;
             case HudButton.Cancel:
                 Cancel();
@@ -884,49 +448,33 @@ public sealed class LongCaptureSessionController : IDisposable
         }
     }
 
-    private int ResolveDisplayId(CaptureSelection selection, LongCaptureSessionOptions options)
+    private void Stop()
     {
-        if (options.DisplayId is { } explicitId)
-        {
-            return explicitId;
-        }
-
-        // 按选区中心找所在显示器。
-        var centerX = (int)Math.Round(selection.GlobalRect.MinX + selection.GlobalRect.Width / 2);
-        var centerY = (int)Math.Round(selection.GlobalRect.MinY + selection.GlobalRect.Height / 2);
-
-        foreach (var display in _capture.Displays)
-        {
-            var frame = display.Frame;
-            if (centerX >= frame.MinX && centerX < frame.MaxX
-                && centerY >= frame.MinY && centerY < frame.MaxY)
-            {
-                return display.Id;
-            }
-        }
-
-        // 退化：主显示器。
-        return _capture.Displays.FirstOrDefault(d => d.IsPrimary)?.Id ?? 0;
-    }
-
-    /// <summary>
-    /// 事件统一在专用线程上抛出，避免 HUD/循环线程上的重入。
-    /// </summary>
-    private static void Raise(Action? action)
-    {
-        if (action is null)
-        {
-            return;
-        }
-
+        var cts = Interlocked.Exchange(ref _cts, null);
+        cts?.Cancel();
+        _hud.Close();
         try
         {
-            Task.Run(action);
+            _loop?.Wait(TimeSpan.FromSeconds(2));
         }
-        catch
+        catch (AggregateException)
         {
-            // 事件订阅方异常不回流到调用线程。
+            // 循环里的异常已经由 LoopAsync 上报。
         }
+
+        cts?.Dispose();
+    }
+
+    /// <summary>选区中心所在的显示器。</summary>
+    private int ResolveDisplayId(CaptureSelection selection)
+    {
+        var rect = selection.GlobalRect;
+        var x = rect.X + (rect.Width / 2);
+        var y = rect.Y + (rect.Height / 2);
+        var display = _capture.Displays.FirstOrDefault(d =>
+                x >= d.Frame.MinX && x < d.Frame.MaxX && y >= d.Frame.MinY && y < d.Frame.MaxY)
+            ?? _capture.Displays.FirstOrDefault(d => d.IsPrimary);
+        return display?.Id ?? 0;
     }
 
     public void Dispose()
@@ -937,15 +485,13 @@ public sealed class LongCaptureSessionController : IDisposable
         }
 
         _disposed = true;
-        CancelCore();
-        if (_hud is IDisposable disposableHud)
+        lock (_lock)
         {
-            disposableHud.Dispose();
+            _active = false;
         }
 
-        if (_seamReview is IDisposable disposableReview)
-        {
-            disposableReview.Dispose();
-        }
+        _hud.ButtonPressed -= OnHudButton;
+        Stop();
+        (_hud as IDisposable)?.Dispose();
     }
 }

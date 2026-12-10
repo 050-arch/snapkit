@@ -1,58 +1,114 @@
-﻿using System.Runtime.InteropServices;
 using Ta.Core.Capture;
 using Ta.LongSession.Win32;
 
 namespace Ta.LongSession;
 
 /// <summary>
-/// 长截图 HUD 面板。对应 Mac 版 ScrollingCaptureHUDPanel + ScrollingCaptureHUDView
-/// （ScrollingCaptureSessionController.swift:352-609）。
-///
-/// 形态映射：
-/// · 520×124 无边框面板 + 圆角 16 + 白 0.18 描边 + padding 14（Mac: SwiftUI 视觉常量）
-/// · .ultraThickMaterial → 深色面板 + 0.92 统一 alpha（acrylic 需未文档化 API，见 PixelCanvas 注释）
-/// · level = .screenSaver → WS_EX_TOPMOST + WS_EX_NOACTIVATE
-/// · collectionBehavior = [.canJoinAllSpaces, …] → 无等价物（§14 风险 #5），置顶近似
-/// · 按钮：自动滚动 / 暂停|继续 / 取消 / 完成并保存（acceptedFrames == 0 时禁用）
-/// · 实时读数 "N 帧 · N px"
-/// · 位置：选区水平居中夹 visibleFrame ± 12；垂直下方 12pt 否则上方（:366-373）
-///
-/// 窗口在独立 STA 线程 + 消息循环上运行（照抄 SelectionOverlay.cs 模式），
-/// 控制器从捕获循环线程经 PostMessage 推送状态。
+/// 长截图时屏幕上的三样东西：选区蓝框、旁边的实时预览、带按钮的控制条。
+/// 都不抢焦点、不会被截进长图。
 /// </summary>
-public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
+public sealed class LongCaptureHud : ILongCaptureHud, IDisposable
 {
-    private const int PanelWidth = 520;
-    private const int PanelHeight = 124;
-    private const int CornerRadius = 16;
-    private const int Padding = 14;
-    private const int ButtonHeight = 30;
-    private const int ButtonGap = 8;
+    private const uint Blue = 0x00E66E00; // #006EE6（BGR）
 
-    private readonly object _sync = new();
-    private LongCaptureHudState _state = new();
+    private LongCaptureBar? _bar;
+    private LongCapturePreviewWindow? _preview;
+    private RegionFrameWindow? _frame;
+
+    public event Action<HudButton>? ButtonPressed;
+
+    public void Start(CaptureSelection selection)
+    {
+        Close();
+
+        _frame = new RegionFrameWindow("SnapkitLongCaptureFrame", selection.GlobalRect, Blue);
+        _preview = new LongCapturePreviewWindow(selection.GlobalRect);
+        _bar = new LongCaptureBar(selection.GlobalRect);
+        _bar.ButtonPressed += button => ButtonPressed?.Invoke(button);
+
+        _frame.Start();
+        _preview.Start();
+        _bar.Start();
+    }
+
+    public void Update(LongCaptureHudState state)
+    {
+        if (state.Preview is { } image)
+        {
+            _preview?.SetImage(image);
+        }
+
+        _bar?.Update(state);
+    }
+
+    public void Close()
+    {
+        foreach (var window in new UiThreadWindow?[] { _bar, _preview, _frame })
+        {
+            window?.Close();
+        }
+
+        _bar = null;
+        _preview = null;
+        _frame = null;
+    }
+
+    public void Dispose() => Close();
+
+    /// <summary>控制条上的大字：告诉用户现在该做什么。</summary>
+    public static string TitleFor(LongCaptureHint hint) => hint switch
+    {
+        LongCaptureHint.ScrollDown => "滚动鼠标滚轮，慢慢往下翻",
+        LongCaptureHint.Growing => "接着往下翻，截够了点“完成”",
+        LongCaptureHint.LostTrack => "没接上，往回滚一点再慢慢往下",
+        LongCaptureHint.AutoScrolling => "正在自动往下滚…",
+        LongCaptureHint.AutoWaitingForCursor => "把鼠标移回蓝框里，继续自动滚",
+        LongCaptureHint.ReachedBottom => "已经到底了，点“完成”",
+        _ => string.Empty,
+    };
+
+    /// <summary>大字下面的小字。</summary>
+    public static string DetailFor(LongCaptureHudState state) => state.Hint == LongCaptureHint.ScrollDown
+        ? "旁边的小图会实时显示截到的内容"
+        : $"已截 {state.PixelHeight} 像素高";
+}
+
+/// <summary>长截图控制条：一句提示 + 自动滚动 / 取消 / 完成。</summary>
+internal sealed class LongCaptureBar : UiThreadWindow
+{
+    public const int Width = 500;
+    public const int Height = 60;
+    private const int CornerRadius = 10;
+    private const int ButtonHeight = 32;
+
+    private readonly RectD _selection;
+    private readonly Native.RECT _autoButton;
+    private readonly Native.RECT _cancelButton;
+    private readonly Native.RECT _finishButton;
+    private volatile LongCaptureHudState _state = new();
     private PixelCanvas? _canvas;
     private IntPtr _fontTitle;
-    private IntPtr _fontCaption;
+    private IntPtr _fontDetail;
     private IntPtr _fontButton;
-    private IntPtr _fontReadout;
-    private int _hoverButton = -1;
-    private CaptureSelection _selection;
-    private bool _started;
+    private int _hover = -1;
 
-    // 按钮命中区（窗口线程内维护）
-    private Native.RECT _autoScrollButton;
-    private Native.RECT _pauseButton;
-    private Native.RECT _cancelButton;
-    private Native.RECT _finishButton;
-
-    public LongCaptureHud() : base("TaLongCaptureHud")
+    public LongCaptureBar(RectD selection) : base("SnapkitLongCaptureBar")
     {
+        _selection = selection;
+
+        var top = (Height - ButtonHeight) / 2;
+        var bottom = top + ButtonHeight;
+        _finishButton = new Native.RECT(Width - 12 - 68, top, Width - 12, bottom);
+        _cancelButton = new Native.RECT(_finishButton.left - 8 - 56, top, _finishButton.left - 8, bottom);
+        _autoButton = new Native.RECT(_cancelButton.left - 8 - 80, top, _cancelButton.left - 8, bottom);
     }
 
     public event Action<HudButton>? ButtonPressed;
 
-    protected override string ThreadName => "长截图 HUD";
+    /// <summary>最近一次画好的画面（测试看外观用）。</summary>
+    internal PixelCanvas? Canvas => _canvas;
+
+    protected override string ThreadName => "长截图控制条";
 
     protected override uint Style => Native.WS_POPUP;
 
@@ -63,97 +119,42 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
     {
         get
         {
-            lock (_sync)
-            {
-                var visible = VisibleFrameFor(_selection.GlobalRect);
-                var (x, y) = AutoScrollSessionLogic.ComputeHudPosition(_selection.GlobalRect, visible);
-                return ((int)Math.Round(x), (int)Math.Round(y), PanelWidth, PanelHeight);
-            }
-        }
-    }
-
-    public void Start(CaptureSelection selection)
-    {
-        lock (_sync)
-        {
-            _selection = selection;
-            if (_started)
-            {
-                return;
-            }
-
-            _started = true;
-        }
-
-        base.Start();
-    }
-
-    public new void Close()
-    {
-        if (_started)
-        {
-            base.Close();
+            var (x, y) = HudPlacement.PlaceBar(_selection, HudPlacement.WorkAreaFor(_selection), Width, Height);
+            return (x, y, Width, Height);
         }
     }
 
     public void Update(LongCaptureHudState state)
     {
-        lock (_sync)
-        {
-            _state = state;
-        }
-
+        _state = state;
         Post(Native.WM_APP_UPDATE);
     }
 
     protected override void OnCreated()
     {
         _canvas = new PixelCanvas();
-        _canvas.Resize(PanelWidth, PanelHeight);
-
-        _fontTitle = MakeFont(14, 600);
-        _fontCaption = MakeFont(11, 400);
-        _fontButton = MakeFont(12, 500);
-        _fontReadout = MakeFont(11, 500);
-
-        ComputeButtonRects();
+        _canvas.Resize(Width, Height);
+        _fontTitle = MakeFont(15, 600);
+        _fontDetail = MakeFont(12, 400);
+        _fontButton = MakeFont(13, 500);
         Render();
 
-        // HUD 悬浮在正在滚动的页面之上：若它被截进冻结帧，就会**永久烙进拼好的长图**
-        // ——每一帧都带同一块 HUD，接缝对齐时还会被当成页面内容。亲和性排除是机制级保证
-        // （WGC/BitBlt 都生效，HUD 对用户照常可见）。同 Ta.Shell 的托盘 popover / 结果条。
+        // 控制条若被截进画面，会永久烙进长图，所以从机制上排除捕获。
         Native.SetWindowDisplayAffinity(Hwnd, Native.WDA_EXCLUDEFROMCAPTURE);
-
         Native.ShowWindow(Hwnd, Native.SW_SHOWNOACTIVATE);
-        Native.UpdateWindow(Hwnd);
     }
 
     protected override void OnClosing()
     {
-        if (_fontTitle != IntPtr.Zero)
+        foreach (var font in new[] { _fontTitle, _fontDetail, _fontButton })
         {
-            Native.DeleteObject(_fontTitle);
-            _fontTitle = IntPtr.Zero;
+            if (font != IntPtr.Zero)
+            {
+                Native.DeleteObject(font);
+            }
         }
 
-        if (_fontCaption != IntPtr.Zero)
-        {
-            Native.DeleteObject(_fontCaption);
-            _fontCaption = IntPtr.Zero;
-        }
-
-        if (_fontButton != IntPtr.Zero)
-        {
-            Native.DeleteObject(_fontButton);
-            _fontButton = IntPtr.Zero;
-        }
-
-        if (_fontReadout != IntPtr.Zero)
-        {
-            Native.DeleteObject(_fontReadout);
-            _fontReadout = IntPtr.Zero;
-        }
-
+        _fontTitle = _fontDetail = _fontButton = IntPtr.Zero;
         _canvas?.Dispose();
         _canvas = null;
     }
@@ -167,34 +168,26 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
                 return IntPtr.Zero;
 
             case Native.WM_MOUSEMOVE:
-                var point = LParamToPoint(lParam);
-                _lastMouse = point;
-                var hover = HitButton(point);
-                if (hover != _hoverButton)
+                var hover = Hit(ToPoint(lParam));
+                if (hover != _hover)
                 {
-                    _hoverButton = hover;
-                    Native.SetCursor(Native.LoadCursor(IntPtr.Zero, hover >= 0 ? Native.IDC_HAND : Native.IDC_ARROW));
+                    _hover = hover;
                     Render();
                 }
 
+                Native.SetCursor(Native.LoadCursor(IntPtr.Zero, hover >= 0 ? Native.IDC_HAND : Native.IDC_ARROW));
                 return IntPtr.Zero;
 
+            case Native.WM_SETCURSOR:
+                return new IntPtr(1);
+
             case Native.WM_LBUTTONUP:
-                var click = LParamToPoint(lParam);
-                var hit = HitButton(click);
+                var hit = Hit(ToPoint(lParam));
                 if (hit >= 0)
                 {
                     ButtonPressed?.Invoke((HudButton)hit);
-                    Render();
                 }
 
-                return IntPtr.Zero;
-
-            case Native.WM_PAINT:
-                Render();
-                var ps = default(Native.PAINTSTRUCT);
-                Native.BeginPaint(hwnd, out ps);
-                Native.EndPaint(hwnd, in ps);
                 return IntPtr.Zero;
 
             case Native.WM_ERASEBKGND:
@@ -204,134 +197,48 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
         return Native.DefWindowProc(hwnd, message, wParam, lParam);
     }
 
-    // ── 绘制 ──────────────────────────────────────────────────────
-
     private void Render()
     {
-        var canvas = _canvas;
-        if (canvas is null || _canvas is null)
+        if (_canvas is not { } canvas)
         {
             return;
         }
 
-        LongCaptureHudState state;
-        lock (_sync)
-        {
-            state = _state;
-        }
-
+        var state = _state;
         canvas.Clear(Native.PanelBackdrop);
-        canvas.FillRoundRect(new Native.RECT(0, 0, PanelWidth, PanelHeight), CornerRadius, Native.PanelBackdrop);
-        canvas.FrameRect(
-            new Native.RECT(0, 0, PanelWidth, PanelHeight),
-            Native.PanelStroke,
-            1);
 
-        // ── 第一行：图标 + 标题 + 状态 + 实时读数 ──
-        var iconColor = state.IsPaused ? Orange : Native.Accent;
-        DrawStatusDot(canvas, new Native.RECT(Padding, Padding + 2, Padding + 24, Padding + 26), iconColor);
+        var textRight = _autoButton.left - 8;
+        var titleColor = state.Hint is LongCaptureHint.LostTrack or LongCaptureHint.AutoWaitingForCursor
+            ? Orange
+            : Native.TextPrimary;
+        DrawText(canvas, _fontTitle, titleColor, new Native.RECT(16, 9, textRight, 31),
+            LongCaptureHud.TitleFor(state.Hint), Native.DT_LEFT | Native.DT_VCENTER | Native.DT_SINGLELINE);
+        DrawText(canvas, _fontDetail, Native.TextSecondary, new Native.RECT(16, 32, textRight, 52),
+            LongCaptureHud.DetailFor(state), Native.DT_LEFT | Native.DT_VCENTER | Native.DT_SINGLELINE);
 
-        DrawText(canvas, _fontTitle, Native.TextPrimary,
-            new Native.RECT(Padding + 32, Padding, PanelWidth - 200, Padding + 18), "长截图采集中", Native.DT_LEFT | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
-
-        DrawText(canvas, _fontCaption, Native.TextSecondary,
-            new Native.RECT(Padding + 32, Padding + 20, PanelWidth - 220, Padding + 38),
-            string.IsNullOrEmpty(state.Status) ? "正在采集第一帧…" : state.Status,
-            Native.DT_LEFT | Native.DT_SINGLELINE | Native.DT_NOPREFIX | Native.DT_END_ELLIPSIS);
-
-        var readout = $"{state.AcceptedFrames} 帧 · {state.PixelHeight} px";
-        DrawText(canvas, _fontReadout, Native.TextSecondary,
-            new Native.RECT(PanelWidth - 200, Padding + 4, PanelWidth - Padding, Padding + 24),
-            readout, Native.DT_RIGHT | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
-
-        // ── 第二行：提示 + 按钮 ──
-        var hint = state.SkippedFrames > 0
-            ? $"已跳过 {state.SkippedFrames} 个不连续画面"
-            : "慢速、连续滚动效果最好";
-        var hintColor = state.SkippedFrames > 0 ? Orange : Native.TextSecondary;
-        DrawText(canvas, _fontCaption, hintColor,
-            new Native.RECT(Padding, PanelHeight - Padding - ButtonHeight + 4, 300, PanelHeight - Padding),
-            hint, Native.DT_LEFT | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
-
-        DrawButton(canvas, HudButton.AutoScroll, _autoScrollButton, state.IsAutoScrolling ? "停止自动滚动" : "自动滚动", false);
-        DrawButton(canvas, HudButton.Pause, _pauseButton, state.IsPaused ? "继续" : "暂停", false);
-        DrawButton(canvas, HudButton.Cancel, _cancelButton, "取消", false);
-        DrawButton(canvas, HudButton.Finish, _finishButton, "完成并保存", !state.FinishEnabled);
+        DrawButton(canvas, HudButton.AutoScroll, _autoButton, state.IsAutoScrolling ? "停止滚动" : "自动滚动");
+        DrawButton(canvas, HudButton.Cancel, _cancelButton, "取消");
+        DrawButton(canvas, HudButton.Finish, _finishButton, "完成");
 
         canvas.CommitLayered(Hwnd, CornerRadius, Native.HudAlpha);
     }
 
-    private void DrawStatusDot(PixelCanvas canvas, Native.RECT rect, uint color)
+    private void DrawButton(PixelCanvas canvas, HudButton button, Native.RECT rect, string label)
     {
-        var brush = Native.CreateSolidBrush(color);
-        var old = Native.SelectObject(canvas.Hdc, brush);
-        Native.Ellipse(canvas.Hdc, rect.left, rect.top, rect.right, rect.bottom);
-        Native.SelectObject(canvas.Hdc, old);
-        Native.DeleteObject(brush);
+        var hovered = _hover == (int)button;
+        var fill = button == HudButton.Finish
+            ? (hovered ? GreenHover : Green)
+            : (hovered ? 0x00423C36u : 0x00332E2Au);
+        canvas.FillRoundRect(rect, 6, fill);
+        DrawText(canvas, _fontButton, 0x00FFFFFFu, rect, label,
+            Native.DT_CENTER | Native.DT_VCENTER | Native.DT_SINGLELINE);
     }
 
-    private void DrawButton(PixelCanvas canvas, HudButton button, Native.RECT rect, string label, bool disabled)
+    private int Hit(Native.POINT point)
     {
-        var hovered = _hoverButton == (int)button;
-        var isFinish = button == HudButton.Finish;
-
-        uint fill;
-        uint text;
-        if (disabled)
-        {
-            fill = 0x00282622u;
-            text = Native.TextDisabled;
-        }
-        else if (isFinish)
-        {
-            fill = hovered ? Native.AccentHover : Native.Accent;
-            text = 0x00FFFFFFu;
-        }
-        else
-        {
-            fill = hovered ? 0x00423C36u : 0x00332E2Au;
-            text = Native.TextPrimary;
-        }
-
-        canvas.FillRoundRect(rect, 8, fill);
-        canvas.FrameRect(rect, Native.PanelStroke, 1);
-        DrawText(canvas, _fontButton, text, rect, label,
-            Native.DT_CENTER | Native.DT_VCENTER | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
-    }
-
-    private void ComputeButtonRects()
-    {
-        // 从右往左排：完成并保存(96) / 取消(64) / 暂停(64) / 自动滚动(88)
-        var top = PanelHeight - Padding - ButtonHeight;
-        var bottom = top + ButtonHeight;
-
-        var finishWidth = 96;
-        var finishLeft = PanelWidth - Padding - finishWidth;
-        _finishButton = new Native.RECT(finishLeft, top, finishLeft + finishWidth, bottom);
-
-        var cancelWidth = 64;
-        var cancelLeft = finishLeft - ButtonGap - cancelWidth;
-        _cancelButton = new Native.RECT(cancelLeft, top, cancelLeft + cancelWidth, bottom);
-
-        var pauseWidth = 64;
-        var pauseLeft = cancelLeft - ButtonGap - pauseWidth;
-        _pauseButton = new Native.RECT(pauseLeft, top, pauseLeft + pauseWidth, bottom);
-
-        var autoWidth = 104;
-        var autoLeft = pauseLeft - ButtonGap - autoWidth;
-        _autoScrollButton = new Native.RECT(autoLeft, top, autoLeft + autoWidth, bottom);
-    }
-
-    private int HitButton(Win32.Native.POINT point)
-    {
-        if (_autoScrollButton.Contains(point))
+        if (_autoButton.Contains(point))
         {
             return (int)HudButton.AutoScroll;
-        }
-
-        if (_pauseButton.Contains(point))
-        {
-            return (int)HudButton.Pause;
         }
 
         if (_cancelButton.Contains(point))
@@ -339,7 +246,7 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
             return (int)HudButton.Cancel;
         }
 
-        if (_finishButton.Contains(point))
+        if (_finishButton.Contains(point) && _state.FinishEnabled)
         {
             return (int)HudButton.Finish;
         }
@@ -347,28 +254,16 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
         return -1;
     }
 
-    // 记录最后一次鼠标位置（hover 高亮需要）
-    private Win32.Native.POINT _lastMouse;
-
-    private static Win32.Native.POINT LParamToPoint(IntPtr lParam)
+    private static Native.POINT ToPoint(IntPtr lParam)
     {
         var value = lParam.ToInt64();
-        return new Win32.Native.POINT((short)(value & 0xFFFF), (short)((value >> 16) & 0xFFFF));
+        return new Native.POINT((short)(value & 0xFFFF), (short)((value >> 16) & 0xFFFF));
     }
-
-    // 橙色（暂停态图标/提示）。BGR 序：橙 #FFA500 → 0x0000A5FF。
-    private const uint Orange = 0x0000A5FF;
 
     private static IntPtr MakeFont(int height, int weight) => Native.CreateFontW(
         -height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, "Microsoft YaHei");
 
-    private static void DrawText(
-        PixelCanvas canvas,
-        IntPtr font,
-        uint color,
-        Native.RECT rect,
-        string text,
-        uint format)
+    private static void DrawText(PixelCanvas canvas, IntPtr font, uint color, Native.RECT rect, string text, uint format)
     {
         var oldFont = Native.SelectObject(canvas.Hdc, font);
         var oldBk = Native.SetBkMode(canvas.Hdc, Native.TRANSPARENT);
@@ -380,34 +275,8 @@ public sealed class LongCaptureHud : UiThreadWindow, ILongCaptureHud
         Native.SelectObject(canvas.Hdc, oldFont);
     }
 
-    /// <summary>
-    /// 选区所在的可见区域。对应 Mac: NSScreen.visibleFrame（:361-365）。
-    /// Windows 侧用显示器工作区（排除任务栏）。
-    /// </summary>
-    private static RectD VisibleFrameFor(RectD selection)
-    {
-        var monitor = Native.MonitorFromRect(
-            new Native.RECT(
-                (int)Math.Round(selection.MinX),
-                (int)Math.Round(selection.MinY),
-                (int)Math.Round(selection.MaxX),
-                (int)Math.Round(selection.MaxY)),
-            Native.MONITOR_DEFAULTTONEAREST);
-
-        var info = Native.MONITORINFO.Create();
-        if (monitor != IntPtr.Zero && Native.GetMonitorInfo(monitor, ref info))
-        {
-            return new RectD(info.rcWork.left, info.rcWork.top, info.rcWork.Width, info.rcWork.Height);
-        }
-
-        var primary = Native.MONITORINFO.Create();
-        Native.GetMonitorInfo(
-            Native.MonitorFromPoint(new Native.POINT(0, 0), Native.MONITOR_DEFAULTTOPRIMARY), ref primary);
-        return new RectD(primary.rcWork.left, primary.rcWork.top, primary.rcWork.Width, primary.rcWork.Height);
-    }
-
-    public new void Dispose()
-    {
-        Close();
-    }
+    // BGR
+    private const uint Orange = 0x0000A5FF;
+    private const uint Green = 0x0060C107;      // #07C160（微信绿）
+    private const uint GreenHover = 0x0050A006;
 }

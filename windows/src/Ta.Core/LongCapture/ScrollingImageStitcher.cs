@@ -110,8 +110,12 @@ public sealed class ScrollingImageStitcher
     private readonly int _sampleHeight;
     private readonly int _maximumOutputPixels;
     private readonly Func<IStitchFrame, GrayscaleFrame> _sampler;
+    private readonly Func<IStitchFrame, IStitchFrame, int?>? _downwardMatcher;
 
     private IStitchFrame? _firstFrame;
+
+    /// <summary>与 <see cref="_previousSample"/> 对应的原图，供 <see cref="_downwardMatcher"/> 比对。</summary>
+    private IStitchFrame? _previousFrame;
     private GrayscaleFrame? _previousSample;
     private readonly List<(IStitchFrame Frame, StitchSegment Details)> _capturedSegments = [];
     private readonly List<StitchSegment> _stitchSegments = [];
@@ -125,8 +129,10 @@ public sealed class ScrollingImageStitcher
         VerticalScrollMatcher? matcher = null,
         int sampleWidth = 96,
         int sampleHeight = 720,
-        int maximumOutputPixels = 120_000_000)
+        int maximumOutputPixels = 120_000_000,
+        Func<IStitchFrame, IStitchFrame, int?>? downwardMatcher = null)
     {
+        _downwardMatcher = downwardMatcher;
         _sampler = sampler ?? throw new ArgumentNullException(nameof(sampler));
         _matcher = matcher ?? new VerticalScrollMatcher();
         // 对应 Mac: sampleWidth = max(32, 96)，sampleHeight = max(120, 720)
@@ -206,6 +212,7 @@ public sealed class ScrollingImageStitcher
     public void Reset()
     {
         _firstFrame = null;
+        _previousFrame = null;
         _previousSample = null;
         _capturedSegments.Clear();
         _stitchSegments.Clear();
@@ -215,10 +222,15 @@ public sealed class ScrollingImageStitcher
         _maximumViewportOffset = 0;
     }
 
+    /// <param name="minimumShift">
+    /// 位移不足这么多像素时先不收（返回 Duplicate，匹配基准不变）。滚动动画途中用它跳过
+    /// 只挪了一点点的帧，免得一页攒出几百张整幅画面。
+    /// </param>
     public FrameDisposition Append(
         IStitchFrame frame,
         ScrollConstraint constraint = ScrollConstraint.Any,
-        int? preferredPixelShift = null)
+        int? preferredPixelShift = null,
+        int minimumShift = 0)
     {
         RequireValidFrame(frame);
         var sample = _sampler(frame);
@@ -226,6 +238,7 @@ public sealed class ScrollingImageStitcher
         if (_firstFrame is null || _previousSample is null)
         {
             _firstFrame = frame;
+            _previousFrame = frame;
             _previousSample = sample;
             _accumulatedHeight = frame.Height;
             return FrameDisposition.FirstFrame;
@@ -234,6 +247,14 @@ public sealed class ScrollingImageStitcher
         if (frame.Width != _firstFrame.Width || frame.Height != _firstFrame.Height)
         {
             return FrameDisposition.Rejected;
+        }
+
+        // snapkit：只往下接时在原图上比对，位移精确到像素，接缝严丝合缝。
+        if (_downwardMatcher is not null && _previousFrame is not null && constraint == ScrollConstraint.DownwardOnly)
+        {
+            return _downwardMatcher(_previousFrame, frame) is { } pixels
+                ? AppendShifted(frame, sample, pixels, confidence: 1, minimumShift)
+                : FrameDisposition.Rejected;
         }
 
         var scale = (double)frame.Height / sample.Height;
@@ -251,7 +272,7 @@ public sealed class ScrollingImageStitcher
             return FrameDisposition.Rejected;
         }
 
-        return AppendMatched(frame, sample, found, scale);
+        return AppendMatched(frame, sample, found, scale, minimumShift);
     }
 
     /// <summary>
@@ -269,6 +290,7 @@ public sealed class ScrollingImageStitcher
         if (_firstFrame is null || _previousSample is null)
         {
             _firstFrame = frame;
+            _previousFrame = frame;
             _previousSample = sample;
             _accumulatedHeight = frame.Height;
             return FrameDisposition.FirstFrame;
@@ -317,6 +339,7 @@ public sealed class ScrollingImageStitcher
         if (_firstFrame is null || _previousSample is null)
         {
             _firstFrame = frame;
+            _previousFrame = frame;
             _previousSample = sample;
             _accumulatedHeight = frame.Height;
             return FrameDisposition.FirstFrame;
@@ -342,6 +365,7 @@ public sealed class ScrollingImageStitcher
             return disposition;
         }
 
+        _previousFrame = frame;
         _previousSample = sample;
         return FrameDisposition.Duplicate;
     }
@@ -350,7 +374,8 @@ public sealed class ScrollingImageStitcher
         IStitchFrame frame,
         GrayscaleFrame sample,
         ScrollMatch match,
-        double scale)
+        double scale,
+        int minimumShift = 0)
     {
         if (_firstFrame is null)
         {
@@ -363,14 +388,31 @@ public sealed class ScrollingImageStitcher
         }
 
         var signedPixelShift = (int)Math.Round(match.SignedShift * scale);
+
+        return AppendShifted(frame, sample, signedPixelShift, match.Confidence, minimumShift);
+    }
+
+    private FrameDisposition AppendShifted(
+        IStitchFrame frame,
+        GrayscaleFrame sample,
+        int signedPixelShift,
+        double confidence,
+        int minimumShift)
+    {
+        if (Math.Abs(signedPixelShift) < Math.Max(MinimumAppendedHeight, minimumShift))
+        {
+            return FrameDisposition.Duplicate;
+        }
+
         _viewportOffset += signedPixelShift;
 
-        if (TryAdvanceViewport(frame, sample, signedPixelShift, match.Confidence, MinimumAppendedHeight)
+        if (TryAdvanceViewport(frame, sample, signedPixelShift, confidence, MinimumAppendedHeight)
             is { } disposition)
         {
             return disposition;
         }
 
+        _previousFrame = frame;
         _previousSample = sample;
         return FrameDisposition.Duplicate;
     }
@@ -445,6 +487,7 @@ public sealed class ScrollingImageStitcher
         _accumulatedHeight = _firstFrame.Height + _maximumViewportOffset - _minimumViewportOffset;
         // snapkit：新增帧成为下一次匹配的基准。上游漏了这一句，第 3 帧起都与首帧比对，
         // 位移被重复累加（三帧 0/40/80 拼出 280 而不是 240，内容重复）。
+        _previousFrame = frame;
         _previousSample = sample;
         return FrameDisposition.Appended;
     }

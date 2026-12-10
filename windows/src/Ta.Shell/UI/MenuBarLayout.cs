@@ -489,7 +489,7 @@ public static class MenuBarLayout
                 Shortcut(GlobalHotKeyAction.PinCapture)),
 
             new MenuActionEntry(CaptureMode.Long, "滚动长截图",
-                "从起点框到滚动区域底部", "⇕",
+                "框选后往下滚，拼成一张长图", "⇕",
                 Shortcut(GlobalHotKeyAction.LongCapture)),
         };
     }

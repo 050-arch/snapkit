@@ -424,6 +424,12 @@ public sealed record LongCaptureOutcome
 /// </summary>
 public interface ILongCaptureSession
 {
+    /// <summary>是否正在长截图。</summary>
+    bool IsActive { get; }
+
+    /// <summary>结束并出图（再按一次截图快捷键，等于点“完成”）。</summary>
+    void RequestFinish();
+
     Task<LongCaptureOutcome> RunAsync(
         CaptureSelection selection,
         CancellationToken cancellationToken = default);

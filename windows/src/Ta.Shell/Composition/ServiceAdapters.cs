@@ -150,11 +150,18 @@ public sealed class PinControllerAdapter : IPinController, IDisposable
 public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
 {
     private readonly Func<IScreenCapture> _captureFactory;
+    private volatile Ta.LongSession.LongCaptureSessionController? _active;
 
     public LongCaptureSessionAdapter(Func<IScreenCapture> captureFactory)
     {
         _captureFactory = captureFactory;
     }
+
+    /// <inheritdoc />
+    public bool IsActive => _active is not null;
+
+    /// <inheritdoc />
+    public void RequestFinish() => _active?.Finish();
 
     /// <inheritdoc />
     public async Task<LongCaptureOutcome> RunAsync(
@@ -168,7 +175,7 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
 
         void OnCompleted(Ta.LongSession.LongCaptureSessionResult result) =>
             completion.TrySetResult(LongCaptureOutcome.Completed(
-                result.Images, result.AcceptedFrames, result.SkippedFrames, result.ReviewedSeams));
+                result.Images, result.AcceptedFrames, result.SkippedFrames));
 
         void OnCancelled()
         {
@@ -185,6 +192,7 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
         try
         {
             controller.Start(selection);
+            _active = controller;
 
             // 用户在 HUD 上按取消 / 编排层取消（Esc）都要退出。
             using var registration = cancellation.Token.Register(
@@ -194,6 +202,7 @@ public sealed class LongCaptureSessionAdapter : ILongCaptureSession, IDisposable
         }
         finally
         {
+            _active = null;
             controller.Completed -= OnCompleted;
             controller.Cancelled -= OnCancelled;
             controller.Failed -= OnFailed;

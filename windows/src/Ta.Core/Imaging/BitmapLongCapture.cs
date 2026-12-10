@@ -50,7 +50,9 @@ public sealed class BitmapLongCapture
             BitmapStitchFrame.Sample,
             matcher,
             BitmapStitchFrame.DefaultSampleWidth,
-            BitmapStitchFrame.DefaultSampleHeight);
+            BitmapStitchFrame.DefaultSampleHeight,
+            downwardMatcher: (previous, current) => PixelScrollMatcher.FindDownwardShift(
+                ((BitmapStitchFrame)previous).Bitmap, ((BitmapStitchFrame)current).Bitmap));
     }
 
     public ScrollingImageStitcher Stitcher => _stitcher;

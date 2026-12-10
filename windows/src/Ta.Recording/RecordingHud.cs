@@ -1,5 +1,5 @@
-using System.Runtime.InteropServices;
 using Ta.Core.Capture;
+using Ta.LongSession;
 using Ta.LongSession.Win32;
 
 namespace Ta.Recording;
@@ -17,35 +17,10 @@ public static class RecordingHudLayout
 {
     public const int Width = 300;
     public const int Height = 40;
-    public const int Margin = 10;
+    public const int Margin = HudPlacement.Margin;
 
-    /// <summary>
-    /// 选区下方居中；下方放不下放上方；上下都放不下（接近全屏）时放进选区底部内侧。
-    /// 水平方向夹在工作区内。控制条本身不会被录进去（排除捕获），放在选区内侧也不影响视频。
-    /// </summary>
-    public static (int X, int Y) Place(RectD selection, RectD workArea)
-    {
-        var x = selection.X + (selection.Width - Width) / 2;
-        x = Math.Clamp(x, workArea.X + 4, Math.Max(workArea.X + 4, workArea.MaxX - Width - 4));
-
-        var below = selection.MaxY + Margin;
-        var above = selection.Y - Margin - Height;
-        double y;
-        if (below + Height <= workArea.MaxY)
-        {
-            y = below;
-        }
-        else if (above >= workArea.Y)
-        {
-            y = above;
-        }
-        else
-        {
-            y = Math.Min(selection.MaxY, workArea.MaxY) - Margin - Height;
-        }
-
-        return ((int)Math.Round(x), (int)Math.Round(y));
-    }
+    public static (int X, int Y) Place(RectD selection, RectD workArea) =>
+        HudPlacement.PlaceBar(selection, workArea, Width, Height);
 }
 
 /// <summary>
@@ -96,7 +71,7 @@ public sealed class RecordingHud : UiThreadWindow
     {
         get
         {
-            var (x, y) = RecordingHudLayout.Place(_selection.GlobalRect, WorkAreaFor(_selection.GlobalRect));
+            var (x, y) = RecordingHudLayout.Place(_selection.GlobalRect, HudPlacement.WorkAreaFor(_selection.GlobalRect));
             return (x, y, RecordingHudLayout.Width, RecordingHudLayout.Height);
         }
     }
@@ -272,20 +247,6 @@ public sealed class RecordingHud : UiThreadWindow
         Native.SelectObject(canvas.Hdc, oldFont);
     }
 
-    /// <summary>选区所在显示器的工作区（不含任务栏）。</summary>
-    internal static RectD WorkAreaFor(RectD selection)
-    {
-        var monitor = Native.MonitorFromRect(
-            new Native.RECT(
-                (int)Math.Round(selection.MinX), (int)Math.Round(selection.MinY),
-                (int)Math.Round(selection.MaxX), (int)Math.Round(selection.MaxY)),
-            Native.MONITOR_DEFAULTTONEAREST);
-        var info = Native.MONITORINFO.Create();
-        return monitor != IntPtr.Zero && Native.GetMonitorInfo(monitor, ref info)
-            ? new RectD(info.rcWork.left, info.rcWork.top, info.rcWork.Width, info.rcWork.Height)
-            : new RectD(0, 0, 1920, 1040);
-    }
-
     // BGR
     private const uint Red = 0x003C3CFF;
     private const uint DimRed = 0x0024247A;
@@ -294,78 +255,13 @@ public sealed class RecordingHud : UiThreadWindow
     private const uint GreenHover = 0x0050A006;
 }
 
-/// <summary>
-/// 录制区域外围的红色细框：告诉用户正在录哪一块。鼠标穿透、不进录屏画面。
-/// 用窗口区域（外框减内框）做成空心框，内部是真的「没有窗口」，不挡任何点击。
-/// </summary>
-public sealed class RecordingFrameWindow : UiThreadWindow
+/// <summary>录制区域外围的红色细框：告诉用户正在录哪一块。</summary>
+public sealed class RecordingFrameWindow : RegionFrameWindow
 {
-    private const int Thickness = 2;
-    private readonly CaptureSelection _selection;
-
-    public RecordingFrameWindow(CaptureSelection selection) : base("SnapkitRecordingFrame")
+    public RecordingFrameWindow(CaptureSelection selection)
+        : base("SnapkitRecordingFrame", selection.GlobalRect, 0x003C3CFF)
     {
-        _selection = selection;
     }
 
     protected override string ThreadName => "录屏区域边框";
-
-    protected override uint Style => Native.WS_POPUP;
-
-    protected override uint ExStyle =>
-        Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST | Native.WS_EX_LAYERED | WS_EX_TRANSPARENT;
-
-    protected override (int Left, int Top, int Width, int Height) Placement
-    {
-        get
-        {
-            var r = _selection.GlobalRect;
-            var left = (int)Math.Floor(r.X) - Thickness;
-            var top = (int)Math.Floor(r.Y) - Thickness;
-            var right = (int)Math.Ceiling(r.MaxX) + Thickness;
-            var bottom = (int)Math.Ceiling(r.MaxY) + Thickness;
-            return (left, top, right - left, bottom - top);
-        }
-    }
-
-    protected override void OnCreated()
-    {
-        var (_, _, width, height) = Placement;
-        var outer = Native.CreateRectRgn(0, 0, width, height);
-        var inner = Native.CreateRectRgn(Thickness, Thickness, width - Thickness, height - Thickness);
-        Native.CombineRgn(outer, outer, inner, RGN_DIFF);
-        Native.DeleteObject(inner);
-        SetWindowRgn(Hwnd, outer, true); // 系统接管区域句柄，不再释放
-
-        Native.SetLayeredWindowAttributes(Hwnd, 0, 230, Native.LWA_ALPHA);
-        Native.SetWindowDisplayAffinity(Hwnd, Native.WDA_EXCLUDEFROMCAPTURE);
-        Native.ShowWindow(Hwnd, Native.SW_SHOWNOACTIVATE);
-    }
-
-    protected override IntPtr WndProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
-    {
-        switch (message)
-        {
-            case Native.WM_PAINT:
-                var dc = Native.BeginPaint(hwnd, out var ps);
-                Native.GetClientRect(hwnd, out var client);
-                var brush = Native.CreateSolidBrush(0x003C3CFF);
-                Native.FillRect(dc, in client, brush);
-                Native.DeleteObject(brush);
-                Native.EndPaint(hwnd, in ps);
-                return IntPtr.Zero;
-
-            case Native.WM_NCHITTEST:
-                return new IntPtr(HTTRANSPARENT);
-        }
-
-        return Native.DefWindowProc(hwnd, message, wParam, lParam);
-    }
-
-    private const uint WS_EX_TRANSPARENT = 0x0000_0020;
-    private const int RGN_DIFF = 4;
-    private const int HTTRANSPARENT = -1;
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
 }

@@ -46,6 +46,28 @@ public sealed class RecordingCoordinatorTests
     }
 
     [Fact]
+    public async Task 用快捷键开始的录制_再按一次快捷键就结束()
+    {
+        // 走快捷键真正的入口：AppModel 有“正在截图就忽略”的保护，不能把结束也挡掉。
+        var app = new AppModel(new FakeHotKeyService(), _coordinator, new FakeOcrService(), _settings);
+        _recording.HoldUntilFinished = true;
+        _overlay.EnqueueSelection(new RectD(0, 0, 300, 300), CaptureQuickAction.RecordGif);
+
+        var running = app.StartCaptureAsync(CaptureMode.Interactive);
+        for (var i = 0; i < 100 && !_recording.IsRecording; i++)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(_recording.IsRecording);
+        await app.StartCaptureAsync(CaptureMode.Interactive);
+
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, _recording.FinishRequests);
+        Assert.False(app.IsCapturing);
+    }
+
+    [Fact]
     public async Task 工具栏动图_录成动图并复制()
     {
         _recording.NextOutcome = ScreenRecordingOutcome.Completed(

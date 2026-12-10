@@ -369,7 +369,8 @@ internal static class ToolbarPainter
                 g.FillPath(cellFill, cell);
             }
 
-            var diameter = 4 + i * 4f;
+            // 档数多时（马赛克）圆点长得慢一点，最大的也不出格。
+            var diameter = 4 + i * (layout.Sizes.Count > 4 ? 3f : 4f);
             // 白色圆点在浅色底上看不见，改用图标色。
             using var dot = new SolidBrush(swatch.ToArgb() == Color.White.ToArgb() ? IconColor : swatch);
             g.FillEllipse(dot, r.Left + (r.Width - diameter) / 2f, r.Top + (r.Height - diameter) / 2f, diameter, diameter);

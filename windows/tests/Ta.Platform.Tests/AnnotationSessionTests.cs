@@ -128,13 +128,13 @@ public class AnnotationSessionTests
         session.SelectMosaicStrength(0);
         Drag(session, 0, 0, 50, 0);
         session.SelectMosaicStrength(3);
-        session.SelectSize(3);
+        session.SelectSize(99); // 最粗一档
         Drag(session, 0, 50, 50, 50);
 
         Assert.Equal((20.0, 10.0), (session.Operations[0].Mosaic!.LineWidth, session.Operations[0].Mosaic!.Scale));
-        Assert.Equal((56.0, 64.0), (session.Operations[1].Mosaic!.LineWidth, session.Operations[1].Mosaic!.Scale));
+        Assert.Equal((200.0, 64.0), (session.Operations[1].Mosaic!.LineWidth, session.Operations[1].Mosaic!.Scale));
 
-        // 马赛克多出来的第四档粗细不带到别的工具去。
+        // 马赛克多出来的粗细档不带到别的工具去。
         session.ToggleTool(AnnotationTool.Pen);
         Assert.Equal(1, session.SizeLevel);
         Assert.Equal(3, new AnnotationSession { Style = session.Style }.MosaicStrength);

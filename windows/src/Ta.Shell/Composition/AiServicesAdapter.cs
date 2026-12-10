@@ -28,7 +28,8 @@ public sealed class ProviderCatalog
     }
 
     /// <summary>内部把 Shell 存储当 Ta.Settings 存储：两者都是「字符串 → 字符串」的 JSON 文件，键名共用。</summary>
-    private AiProviderProfileStore Profiles => _profiles;
+    /// <summary>全部 AI 模型配置（主界面的设置页也用它）。</summary>
+    public AiProviderProfileStore Profiles => _profiles;
 
     /// <summary>视觉（多模态）生效档案。对应 Mac 版 MultimodalRecognitionService 的 activeProfile。</summary>
     public ActiveProfile? ActiveVision()

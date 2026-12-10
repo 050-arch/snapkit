@@ -15,6 +15,7 @@ function call(type, data = {}) {
 
 host.addEventListener('message', ({ data: m }) => {
   if (m.event === 'changed') { refresh(); return; }
+  if (m.event === 'hidden') { stopRecording(); return; }
   if (m.event === 'show') { page = m.page; refresh(true); return; }
   const wait = waiting.get(m.id);
   waiting.delete(m.id);
@@ -33,6 +34,8 @@ const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"
 
 let items = [];
 let settings = {};
+let hotKeys = { items: [] };
+let models = { items: [], presets: [] };
 let page = 'home';
 let current = null;   // 选中的那张
 let query = '';
@@ -42,8 +45,7 @@ async function refresh(jump) {
   const state = await tryIt(call('state'));
   if (!state) return;
   const newest = items[0] && items[0].id;
-  items = state.items;
-  settings = state.settings;
+  takeState(state);
 
   // 有新截的就跳过去看它；正在看的那张没了也回到最新。
   const fresh = items[0] && items[0].id !== newest;
@@ -51,7 +53,13 @@ async function refresh(jump) {
     current = items[0] ? items[0].id : null;
     panel = null;
   }
-  render();
+  // 后台有新截图时别重画设置页，免得正在填的东西没了。
+  if (jump || page === 'home') render();
+}
+
+function takeState(state) {
+  ({ items, settings, hotKeys, models } = state);
+  document.querySelectorAll('.shortcut').forEach((k) => { k.textContent = mainKeys().join(' '); });
 }
 
 function render() {
@@ -71,8 +79,8 @@ function found() {
 function renderHome() {
   const main = $('main');
   if (!items.length) {
-    main.replaceChildren(el('<div class="hello"><div class="keys"><kbd>Alt</kbd><kbd>A</kbd></div><div><h1>按一下，开始截图</h1><p>截过的图都会留在这里，随时回来找</p></div><button class="link">没反应？可能和微信的快捷键撞了，换一个</button></div>'));
-    main.querySelector('.link').onclick = () => tryIt(call('advanced'));
+    main.replaceChildren(el('<div class="hello"><div class="keys">' + caps(mainKeys()) + '</div><div><h1>按一下，开始截图</h1><p>截过的图都会留在这里，随时回来找</p></div><button class="link">没反应？可能和微信的快捷键撞了，换一个</button></div>'));
+    main.querySelector('.link').onclick = () => openSettings('keys');
     return;
   }
 
@@ -111,6 +119,7 @@ function stage(item) {
     const copy = side.querySelector('.blue');
     copy.hidden = !panel.real;
     copy.onclick = () => tryIt(call('copyText', { text: panel.text }), '文字已复制');
+    if (panel.failed && panel.text.includes('AI 模型')) side.append(button('去接上 AI', () => openSettings('models'), 'blue'));
     box.append(side);
   }
   return box;
@@ -165,6 +174,7 @@ async function read(id, type, title, busy, none) {
     mine.real = !!text;
   } catch (e) {
     mine.text = e.message;
+    mine.failed = true;
   }
   mine.busy = false;
   if (panel === mine && page === 'home') render();
@@ -209,7 +219,7 @@ const abilities = [
   ['ai', 'AI 识图', '让 AI 看这张图，告诉你里面是什么。要先在设置里填好 AI 模型。'],
   ['screen', '截全屏', '整个屏幕，直接复制好。'],
   ['long', '长截图', '一屏装不下的网页、聊天记录，往下滚着截，拼成一张。'],
-  ['rec', '录屏', '录成视频，带电脑声音。再按一次 Alt A 就结束，直接能粘贴。'],
+  ['rec', '录屏', '录成视频，带电脑声音。再按一次截图快捷键就结束，直接能粘贴。'],
   null,
   ['undo', '撤销', '画错了，退回一步。也可以按 Ctrl Z。'],
   ['save', '保存', '存成文件，同时也复制好了。'],
@@ -235,52 +245,267 @@ function renderWhat() {
 
 // ── 设置 ──────────────────────────────────────────────
 
+const tabs = [['general', '常规'], ['keys', '快捷键'], ['models', 'AI 模型']];
+let tab = 'general';
+
 function renderSettings() {
-  const card = el('<div class="card"><h1>设置</h1></div>');
-  const row = (title, detail, control) => {
-    const r = el('<div class="row"><div><b></b><small></small></div></div>');
-    r.querySelector('b').textContent = title;
-    r.querySelector('small').textContent = detail;
-    r.append(control);
-    card.append(r);
-  };
-  const button = (label, run) => { const b = el('<button class="plain"></button>'); b.textContent = label; b.onclick = run; return b; };
-  const set = async (key, value) => {
-    const state = await tryIt(call('set', { key, value: String(value) }));
-    if (state) { settings = state.settings; render(); }
-  };
+  const old = $('main').querySelector('.settings');
+  const top = old && old.dataset.tab === tab ? old.scrollTop : 0;
+  const box = el(`<div class="settings" data-tab="${tab}"><div class="sheet"><div class="tabs" role="tablist" aria-label="设置"></div><div class="card" role="tabpanel"></div></div></div>`);
+  tabs.forEach(([id, label]) => {
+    const b = el(`<button role="tab" aria-selected="${id === tab}">${label}</button>`);
+    b.onclick = () => { tab = id; editing = null; stopRecording(); render(); };
+    box.querySelector('.tabs').append(b);
+  });
+  ({ general: generalTab, keys: keysTab, models: modelsTab })[tab](box.querySelector('.card'));
+  $('main').replaceChildren(box);
+  box.scrollTop = top;
+}
+
+const button = (label, run, cls = 'plain') => {
+  const b = el(`<button class="${cls}" type="button"></button>`);
+  b.textContent = label;
+  b.onclick = run;
+  return b;
+};
+
+function addRow(card, title, detail, ...controls) {
+  const r = el('<div class="row"><div><b></b></div></div>');
+  r.querySelector('b').textContent = title;
+  if (detail) {
+    const s = el('<small></small>');
+    s.textContent = detail;
+    r.firstElementChild.append(s);
+  }
+  r.append(...controls);
+  card.append(r);
+  return r;
+}
+
+function group(...children) {
+  const g = el('<div class="btns"></div>');
+  g.append(...children);
+  return g;
+}
+
+const adopt = (state) => { if (state) { takeState(state); render(); } };
+
+function generalTab(card) {
+  const set = async (key, value) => adopt(await tryIt(call('set', { key, value: String(value) })));
   const toggleRow = (title, detail, key) => {
     const s = el(`<button class="sw" role="switch" aria-checked="${settings[key]}"></button>`);
     s.setAttribute('aria-label', title);
     s.onclick = () => set(key, !settings[key]);
-    row(title, detail, s);
+    addRow(card, title, detail, s);
   };
 
-  const where = el('<div class="btns"></div>');
-  where.append(
+  addRow(card, '文件存在哪', settings.folder
+    ? `${settings.folder} 里的“截图”和“录屏”`
+    : `截图在 ${settings.screenshots}，录屏在 ${settings.recordings}`, group(
     button('看截图', () => tryIt(call('openFolder', { kind: 'screenshots' }))),
     button('看录屏', () => tryIt(call('openFolder', { kind: 'recordings' }))),
-    button('换位置', changeFolder));
-  row('文件存在哪', settings.folder
-    ? `${settings.folder} 里的“截图”和“录屏”`
-    : `截图在 ${settings.screenshots}，录屏在 ${settings.recordings}`, where);
+    button('换位置', changeFolder)));
 
   toggleRow('留住每一张截图', '只存在这台电脑上。关掉后，复制过的图就找不回来了', 'saveHistory');
   const keep = el('<select aria-label="最多留多少张"><option value="200">最近 200 张</option><option value="500">最近 500 张</option><option value="1000">最近 1000 张</option><option value="0">全部留着</option></select>');
   keep.value = String(settings.historyKeep);
   keep.onchange = () => set('historyKeep', keep.value);
-  row('最多留多少', '超过后自动删掉最早的；录屏和你自己保存的图不会删', keep);
+  addRow(card, '最多留多少', '超过后自动删掉最早的；录屏和你自己保存的图不会删', keep);
   toggleRow('开机自动启动', '登录 Windows 后在右下角安静待着', 'launchAtLogin');
   toggleRow('录屏时录电脑声音', '电脑里正在放的声音', 'recordSystemAudio');
   toggleRow('录屏时录麦克风', '你说的话；最好戴耳机，免得有回声', 'recordMicrophone');
-  row('快捷键、AI 模型、翻译、取字', '这些在另一个窗口里设置', button('打开', () => tryIt(call('advanced'))));
+  addRow(card, '翻译成什么语言、取字怎么认', '这些细节在另一个窗口里', button('打开', () => tryIt(call('advanced'))));
+}
 
-  const old = $('main').querySelector('.settings');
-  const top = old ? old.scrollTop : 0;
-  const box = el('<div class="settings"></div>');
-  box.append(card);
-  $('main').replaceChildren(box);
-  box.scrollTop = top;
+// ── 设置：快捷键 ──
+
+let recording = null;   // 正在录哪个动作的新键
+let moreKeys = false;
+
+const caps = (keys) => keys.map((k) => `<kbd>${k}</kbd>`).join('');
+const mainKeys = () => hotKeys.items.length ? hotKeys.items[0].keys : [];
+
+function startRecording(action) {
+  recording = action;
+  call('recordHotKey', { on: true });
+  clearTimeout(startRecording.timer);
+  startRecording.timer = setTimeout(stopRecording, 14000);
+  render();
+}
+
+function stopRecording() {
+  if (!recording) return;
+  recording = null;
+  clearTimeout(startRecording.timer);
+  call('recordHotKey', { on: false });
+  if (page === 'settings') render();
+}
+
+function keysTab(card) {
+  const [main, ...rest] = hotKeys.items;
+  const hero = el(`<div class="keyhero"><button class="caps" aria-label="改截图快捷键"></button><h1>${recording === main.action ? '按下新的快捷键' : '按一下，开始截图'}</h1><p></p></div>`);
+  const cap = hero.querySelector('.caps');
+  cap.innerHTML = recording === main.action ? '<kbd class="wait">…</kbd>' : caps(main.keys);
+  cap.onclick = () => startRecording(main.action);
+  const p = hero.querySelector('p');
+  if (recording === main.action) {
+    p.textContent = '要是按了没反应，就是被别的软件占用了。按 Esc 不改了';
+  } else if (hotKeys.blocked) {
+    p.textContent = '它现在被别的软件占用了，按了没反应，换一个吧';
+    p.className = 'bad';
+  }
+  if (recording !== main.action) {
+    const bar = group(button('换一个', () => startRecording(main.action), 'blue'));
+    if (!main.isDefault) bar.append(button('改回 Alt A', () => changeKey(main.action, 0)));
+    hero.append(bar);
+  }
+  card.append(hero);
+
+  if (!moreKeys && !rest.some((r) => r.keys.length)) {
+    card.append(button('给别的截法也设一个', () => { moreKeys = true; render(); }, 'link'));
+    card.lastElementChild.classList.add('center');
+    return;
+  }
+
+  rest.forEach((r) => {
+    if (recording === r.action) {
+      addRow(card, r.name, '', el('<span class="hint">按下新的快捷键，没反应就是被占用了，Esc 不改了</span>'));
+    } else if (r.keys.length) {
+      addRow(card, r.name, '', el(`<span class="mini">${caps(r.keys)}</span>`), group(
+        button('换', () => startRecording(r.action)), button('去掉', () => changeKey(r.action, 0))));
+    } else {
+      addRow(card, r.name, '', button('设一个', () => startRecording(r.action)));
+    }
+  });
+}
+
+async function changeKey(action, vk, held = {}) {
+  recording = null;
+  clearTimeout(startRecording.timer);
+  const state = await tryIt(call('setHotKey', { action, vk, control: !!held.ctrlKey, alt: !!held.altKey, shift: !!held.shiftKey, win: !!held.metaKey }), '改好了');
+  if (!state) call('recordHotKey', { on: false });
+  adopt(state);
+  if (!state) render();
+}
+
+window.addEventListener('keydown', (e) => {
+  if (!recording) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.key === 'Escape') { stopRecording(); return; }
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+  // 开着中文输入法时 keyCode 是 229，字母数字按键位认。
+  const m = /^(?:Key|Digit)(.)$/.exec(e.code);
+  changeKey(recording, m ? m[1].charCodeAt(0) : e.keyCode, e);
+}, true);
+window.addEventListener('blur', stopRecording);
+
+// ── 设置：AI 模型 ──
+
+let editing = null;   // 正在填的那一套；null = 看列表
+
+function modelsTab(card) {
+  if (editing || !models.items.length) { modelForm(card); return; }
+
+  models.items.forEach((m) => {
+    const inUse = m.forVision && m.forTranslation ? '正在用' : m.forVision ? '识图在用' : m.forTranslation ? '翻译在用' : '';
+    const state = !m.hasKey ? '还没填 Key' : m.verified ? '' : '还没连通过';
+    const controls = group();
+    if (!(m.forVision && m.forTranslation)) controls.append(button('改用这个', async () => adopt(await tryIt(call('useModel', { id: m.id }), '换好了'))));
+    controls.append(button('修改', () => { editing = { ...m }; render(); }));
+    const r = addRow(card, m.name, [m.vision, m.text].filter((x, n, all) => x && all.indexOf(x) === n).join('、'), controls);
+    [[inUse, 'tag'], [state, 'tag warn']].forEach(([label, cls]) => {
+      if (!label) return;
+      const t = el(`<span class="${cls}"></span>`);
+      t.textContent = label;
+      r.querySelector('b').append(t);
+    });
+  });
+  const add = button('再加一个', () => { editing = {}; render(); }, 'link');
+  add.classList.add('center');
+  card.append(add);
+}
+
+function modelForm(card) {
+  const draft = editing || (editing = {});
+  const fresh = !draft.id;
+  const presets = models.presets.some((p) => p.id === draft.preset) || !draft.preset
+    ? models.presets : [...models.presets, { id: draft.preset, title: draft.name, url: draft.url, vision: draft.vision, text: draft.text }];
+  if (!draft.preset) {
+    const first = presets[0];
+    Object.assign(draft, { preset: first.id, vision: first.vision, text: first.text, url: first.url });
+  }
+
+  const form = el(`<form class="form" autocomplete="off">
+    <h1></h1><p class="lead">截图会发给你选的这家来处理。Key 加密存在这台电脑上</p>
+    <label>用哪家<select name="preset"></select></label>
+    <label class="url">服务地址<input name="url" spellcheck="false" placeholder="https://"></label>
+    <label>API Key<span class="with"><input name="key" type="password" spellcheck="false" autocomplete="new-password"><button type="button" class="link getkey">去拿 Key</button></span></label>
+    <div class="two"><label>看图用的模型<input name="vision" spellcheck="false" placeholder="模型名"></label><label>翻译用的模型<input name="text" spellcheck="false" placeholder="模型名"></label></div>
+    <p class="result" role="status"></p>
+    <div class="btns"></div></form>`);
+  form.querySelector('h1').textContent = fresh ? '接上 AI，就能翻译和识图' : draft.name;
+  const f = form.elements;
+  presets.forEach((p) => { const o = el('<option></option>'); o.value = p.id; o.textContent = p.title; f.preset.append(o); });
+
+  const fill = () => {
+    const p = presets.find((x) => x.id === draft.preset);
+    f.preset.value = draft.preset;
+    f.url.value = draft.url || '';
+    f.vision.value = draft.vision || '';
+    f.text.value = draft.text || '';
+    f.key.value = draft.key || '';
+    form.querySelector('.url').hidden = !p.needsUrl;
+    form.querySelector('.getkey').hidden = !p.keyPage;
+    f.key.placeholder = draft.hasKey ? '已经存好了，不换就空着' : '粘贴到这里';
+  };
+  f.preset.onchange = () => {
+    const p = presets.find((x) => x.id === f.preset.value);
+    Object.assign(draft, { preset: p.id, vision: p.vision, text: p.text, url: p.url, key: '', hasKey: false });
+    fill();
+  };
+  ['url', 'vision', 'text', 'key'].forEach((n) => { f[n].oninput = () => { draft[n] = f[n].value; }; });
+  form.querySelector('.getkey').onclick = () => tryIt(call('keyPage', { preset: draft.preset }));
+
+  const result = form.querySelector('.result');
+  const save = el('<button class="blue" type="submit">保存并试一下</button>');
+  const bar = form.querySelector('.btns');
+  bar.append(save);
+  if (models.items.length) bar.append(button('返回', () => { editing = null; render(); }));
+  if (!fresh) bar.append(button('删掉', () => ask(`删掉“${draft.name}”？`, '存着的 API Key 也会一起删掉', [
+    ['不删', () => {}],
+    ['删掉', async () => { const s = await tryIt(call('deleteModel', { id: draft.id }), '删掉了'); if (s) { editing = null; adopt(s); } }],
+  ])));
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    result.className = 'result';
+    result.textContent = '正在试，可能要十几秒…';
+    try {
+      const r = await call('saveModel', { id: draft.id || '', preset: draft.preset, url: draft.url || '', key: draft.key || '', vision: draft.vision || '', text: draft.text || '' });
+      Object.assign(draft, { id: r.id, key: '', hasKey: true });
+      const state = await call('state');
+      takeState(state);
+      if (editing !== draft) return;
+      if (r.ok) {
+        editing = null;
+        tell('接通了，可以用了');
+        if (page === 'settings') render();
+        return;
+      }
+      f.key.value = '';
+      f.key.placeholder = '已经存好了，不换就空着';
+      throw new Error(`存好了，但没接通。${r.message}`);
+    } catch (error) {
+      result.textContent = error.message;
+      result.className = 'result bad';
+      save.disabled = false;
+    }
+  };
+
+  fill();
+  card.append(form);
 }
 
 async function changeFolder() {
@@ -315,12 +540,19 @@ function ask(title, text, choices) {
 
 // ── 顶栏和键盘 ────────────────────────────────────────
 
+function openSettings(which) {
+  page = 'settings';
+  tab = which;
+  editing = null;
+  render();
+}
+
 function toggle(menu, button) {
   menu.hidden = !menu.hidden;
   button.setAttribute('aria-expanded', String(!menu.hidden));
 }
 
-document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => { page = b.dataset.page; render(); }; });
+document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => { stopRecording(); editing = null; page = b.dataset.page; render(); }; });
 $('shoot').onclick = () => tryIt(call('capture', { mode: 'interactive' }));
 $('shootMore').onclick = () => toggle($('shootMenu'), $('shootMore'));
 $('shootMenu').onclick = (e) => {

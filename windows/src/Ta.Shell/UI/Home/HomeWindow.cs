@@ -95,6 +95,7 @@ public sealed class HomeWindow
                 {
                     e.Cancel = true;
                     _form.Hide();
+                    Post(new { @event = "hidden" });
                 }
             };
             _changed = new Forms.Timer { Interval = 300 };
@@ -135,6 +136,9 @@ public sealed class HomeWindow
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false; // F5、Ctrl+P 这些；复制粘贴不受影响
+            core.Settings.IsPasswordAutosaveEnabled = false;
+            core.Settings.IsGeneralAutofillEnabled = false;
             core.SetVirtualHostNameToFolderMapping(
                 PageHost, Path.Combine(AppContext.BaseDirectory, "ui"), CoreWebView2HostResourceAccessKind.DenyCors);
             MapFolders();

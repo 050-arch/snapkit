@@ -27,7 +27,11 @@ public sealed record HomeServices
     /// <summary>设置变了，通知主程序（开机启动等）。</summary>
     public required Action SettingsChanged { get; init; }
 
-    /// <summary>打开详细设置（AI 模型、快捷键等还在原来的设置窗里）。</summary>
+    public required IHomeHotKeys HotKeys { get; init; }
+
+    public required HomeModels Models { get; init; }
+
+    /// <summary>打开详细设置（取字、翻译的细节还在原来的设置窗里）。</summary>
     public required Action OpenAdvancedSettings { get; init; }
 
     /// <summary>让用户选一个文件夹；取消返回 null。</summary>
@@ -102,6 +106,29 @@ public sealed class HomeBackend
                 Set(Text(data, "key"), Text(data, "value"));
                 return State();
 
+            case "recordHotKey":
+                _services.HotKeys.Pause(data.GetProperty("on").GetBoolean());
+                return null;
+
+            case "setHotKey":
+                await HomeHotKeyRules.ChangeAsync(_services.HotKeys, data).ConfigureAwait(false);
+                return State();
+
+            case "saveModel":
+                return await _services.Models.SaveAsync(data).ConfigureAwait(false);
+
+            case "deleteModel":
+                _services.Models.Delete(Text(data, "id"));
+                return State();
+
+            case "useModel":
+                _services.Models.Use(Text(data, "id"));
+                return State();
+
+            case "keyPage":
+                _services.Models.OpenKeyPage(Text(data, "preset"));
+                return null;
+
             case "advanced":
                 _services.OpenAdvancedSettings();
                 return null;
@@ -152,6 +179,8 @@ public sealed class HomeBackend
                 recordSystemAudio = _services.Settings.ReadBool(SettingKeys.RecordSystemAudio, true),
                 recordMicrophone = _services.Settings.ReadBool(SettingKeys.RecordMicrophone, false),
             },
+            hotKeys = HomeHotKeyRules.Describe(_services.HotKeys),
+            models = _services.Models.Describe(),
         };
     }
 

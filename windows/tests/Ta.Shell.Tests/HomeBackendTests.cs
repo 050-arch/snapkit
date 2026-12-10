@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Ta.Core.Imaging;
+using Ta.HotKeys;
+using AiProviderProfileStore = Ta.Settings.Core.AiProviderProfileStore;
 using Ta.Shell.Contracts;
+using SettingsFakes = Ta.Settings.Services.Fakes;
 using Ta.Shell.Fakes;
 using Ta.Shell.Orchestration;
 using Ta.Shell.Platform;
@@ -16,7 +19,38 @@ public sealed class HomeBackendTests : IDisposable
     private readonly FakeClipboardService _clipboard = new();
     private readonly List<string> _captures = new();
     private readonly HomeBackend _home;
+    private readonly FakeHotKeys _hotKeys = new();
+    private readonly AiProviderProfileStore _models =
+        new(new Ta.Settings.Core.InMemorySettingsStore(), new SettingsFakes.InMemorySecretStore());
+
+    private string? _connectionFailure;
     private int _recognized;
+
+    private sealed class FakeHotKeys : IHomeHotKeys
+    {
+        public Dictionary<GlobalHotKeyAction, HotKeyShortcut> Keys { get; } =
+            GlobalHotKeyActions.All.ToDictionary(a => a, a => a.DefaultShortcut());
+
+        public string? Failure { get; set; }
+
+        public IReadOnlyDictionary<GlobalHotKeyAction, HotKeyShortcut> Shortcuts => Keys;
+
+        public bool Blocked => false;
+
+        public void Pause(bool on)
+        {
+        }
+
+        public Task<string?> ChangeAsync(GlobalHotKeyAction action, HotKeyShortcut shortcut)
+        {
+            if (Failure is null)
+            {
+                Keys[action] = shortcut;
+            }
+
+            return Task.FromResult(Failure);
+        }
+    }
 
     public HomeBackendTests()
     {
@@ -35,6 +69,8 @@ public sealed class HomeBackendTests : IDisposable
                 _recognized++;
                 return Task.FromResult("头灯");
             }),
+            HotKeys = _hotKeys,
+            Models = Models(),
             Capture = _captures.Add,
             SettingsChanged = () => { },
             OpenAdvancedSettings = () => { },
@@ -50,6 +86,17 @@ public sealed class HomeBackendTests : IDisposable
             Directory.Delete(_root, recursive: true);
         }
     }
+
+    private HomeModels Models() => new(
+        _models,
+        new SettingsFakes.FakeTranslationService { FailureMessage = _connectionFailure },
+        new SettingsFakes.FakeRecognitionService());
+
+    private Task<JsonElement> Press(string action, int vk, bool control = false, bool alt = false, bool shift = false) =>
+        Call("setHotKey", new { action, vk, control, alt, shift, win = false });
+
+    private Task<JsonElement> SaveModel(string preset, string key = "", string id = "", string url = "") =>
+        Call("saveModel", new { id, preset, key, url, vision = "look-1", text = "talk-1" });
 
     private async Task<JsonElement> Call(string type, object? data = null) =>
         JsonSerializer.SerializeToElement(await _home.HandleAsync(type, JsonSerializer.SerializeToElement(data ?? new { })));
@@ -238,5 +285,98 @@ public sealed class HomeBackendTests : IDisposable
         RgbaBitmap image = ImageFile.Load(path);
 
         Assert.Equal(new byte[] { 10, 20, 30, 255, 200, 100, 50, 255 }, image.Pixels);
+    }
+
+    [Fact]
+    public async Task 改快捷键_再改回默认()
+    {
+        var state = await Press("interactiveCapture", 0x51, control: true, alt: true);
+        var keys = state.GetProperty("hotKeys").GetProperty("items")[0];
+        Assert.Equal(new[] { "Ctrl", "Alt", "Q" }, keys.GetProperty("keys").EnumerateArray().Select(k => k.GetString()));
+        Assert.False(keys.GetProperty("isDefault").GetBoolean());
+
+        await Press("interactiveCapture", 0);
+        Assert.Equal("Alt+A", _hotKeys.Keys[GlobalHotKeyAction.InteractiveCapture].DisplayText);
+    }
+
+    [Theory]
+    [InlineData(0x51, false, false, true)] // Shift+Q：打字要用
+    [InlineData(0x51, false, false, false)]
+    [InlineData(0x43, true, false, false)] // Ctrl+C
+    [InlineData(0x73, false, true, false)] // Alt+F4
+    public async Task 会影响别的软件的键不让设(int vk, bool control, bool alt, bool shift)
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Press("pinCapture", vk, control, alt, shift));
+        Assert.True(_hotKeys.Keys[GlobalHotKeyAction.PinCapture].IsUnassigned);
+    }
+
+    [Fact]
+    public async Task 快捷键重复或被占用_说清楚()
+    {
+        var repeated = await Assert.ThrowsAsync<InvalidOperationException>(() => Press("pinCapture", 0x41, alt: true));
+        Assert.Contains("截图", repeated.Message);
+
+        _hotKeys.Failure = "1409";
+        var taken = await Assert.ThrowsAsync<InvalidOperationException>(() => Press("pinCapture", 0x51, alt: true));
+        Assert.Contains("别的软件", taken.Message);
+    }
+
+    [Fact]
+    public async Task 接上AI模型_Key只存本机_绝不发回网页()
+    {
+        var saved = await SaveModel("zhipuAPI", "test-key-123");
+        Assert.True(saved.GetProperty("ok").GetBoolean());
+
+        var state = await Call("state");
+        var model = state.GetProperty("models").GetProperty("items")[0];
+        Assert.True(model.GetProperty("hasKey").GetBoolean());
+        Assert.True(model.GetProperty("verified").GetBoolean());
+        Assert.True(model.GetProperty("forVision").GetBoolean());
+        Assert.True(model.GetProperty("forTranslation").GetBoolean());
+        Assert.DoesNotContain("test-key-123", state.GetRawText());
+        Assert.DoesNotContain("test-key-123", saved.GetRawText());
+    }
+
+    [Fact]
+    public async Task 没填Key不存_没连通也存但说原因()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SaveModel("zhipuAPI"));
+        Assert.Empty(_models.LoadState().Profiles);
+
+        _connectionFailure = "Key 不对";
+        var data = JsonSerializer.SerializeToElement(new { preset = "zhipuAPI", key = "k", vision = "v", text = "t" });
+        var result = JsonSerializer.SerializeToElement(await Models().SaveAsync(data));
+        Assert.False(result.GetProperty("ok").GetBoolean());
+        Assert.Contains("Key 不对", result.GetProperty("message").GetString());
+        Assert.Single(_models.LoadState().Profiles);
+    }
+
+    [Fact]
+    public async Task 换了服务商_旧Key不会发到新地址()
+    {
+        var id = (await SaveModel("zhipuAPI", "old")).GetProperty("id").GetString()!;
+
+        await SaveModel("zhipuAPI", id: id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SaveModel("openAI", id: id));
+        Assert.Contains("bigmodel", _models.LoadState().Find(id)!.BaseUrl);
+
+        await SaveModel("openAI", "new", id);
+        Assert.Equal("new", _models.ApiKey(id));
+        Assert.Single(_models.LoadState().Profiles);
+    }
+
+    [Fact]
+    public async Task 换一个模型用_删掉正在用的()
+    {
+        var first = (await SaveModel("zhipuAPI", "a")).GetProperty("id").GetString()!;
+        var second = (await SaveModel("openAI", "b")).GetProperty("id").GetString()!;
+
+        await Call("useModel", new { id = second });
+        Assert.Equal(second, _models.LoadState().ActiveProfileId);
+        Assert.Equal(second, _models.LoadState().TranslationProfileId);
+
+        await Call("deleteModel", new { id = second });
+        Assert.Equal(first, _models.LoadState().ActiveProfileId);
+        Assert.False(_models.HasApiKey(second));
     }
 }

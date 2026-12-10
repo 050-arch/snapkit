@@ -385,6 +385,7 @@ internal static class Program
         // 主界面在自己的线程上，要在本线程做的事（截图、设置同步）排进这个队列，由主循环执行。
         var mainActions = new ConcurrentQueue<Action>();
         AppModel app = null!;
+        var hotKeyPause = new HotKeyPause();
         var textIndex = new OcrIndex(
             Path.Combine(Path.GetDirectoryName(settings.FilePath)!, "ocr-index.json"),
             image => router.ReadImageTextAsync(image));
@@ -395,6 +396,9 @@ internal static class Program
             Pins = pins,
             Router = router,
             Text = textIndex,
+            HotKeys = new HomeHotKeys(hotKeys, () => app, mainActions, hotKeyPause),
+            Models = new UI.Home.HomeModels(
+                catalog.Profiles, new Ta.Settings.Services.ProviderConnectionTests(catalog.Profiles)),
             PickFolder = window.PickFolder,
             SettingsChanged = () => Interlocked.Exchange(ref hotKeysReloadPending, 1),
             OpenAdvancedSettings = () => SettingsAppLauncher.ShowSettings(tray),
@@ -514,6 +518,13 @@ internal static class Program
                 action();
             }
 
+            // snapkit：用户在主界面录新快捷键时会放开全部快捷键；忘了恢复也会自己恢复。
+            if (hotKeyPause.Expired)
+            {
+                hotKeyPause.End();
+                hotKeys.Reload();
+            }
+
             // snapkit：启动时快捷键被占用，就定期再注册，占用的程序退出后 Alt+A 自动恢复。
             if (app.HotKeyRegistrationPending && hotKeyRetry.Elapsed >= HotKeyRetryInterval)
             {
@@ -525,7 +536,7 @@ internal static class Program
                 }
             }
 
-            if (Interlocked.Exchange(ref hotKeysReloadPending, 0) == 1)
+            if (!hotKeyPause.Active && Interlocked.Exchange(ref hotKeysReloadPending, 0) == 1)
             {
                 try
                 {

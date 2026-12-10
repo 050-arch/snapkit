@@ -43,6 +43,7 @@ public sealed class PlatformHotKeyService : IHotKeyService, IDisposable
 {
     private readonly HotKeyMessageHost _host;
     private readonly HotKeyManager _manager;
+    private readonly HotKeyPreferences _preferences;
     private bool _disposed;
 
     public PlatformHotKeyService(HotKeysSettingsStore store)
@@ -61,6 +62,7 @@ public sealed class PlatformHotKeyService : IHotKeyService, IDisposable
         var preferences = new HotKeyPreferences(store, assumeCarbonKeyCodes: false);
         // snapkit：旧版存下的上游默认键（Ctrl+Alt+Shift+1..6）改用新默认 Alt+A。
         preferences.ForgetLegacyDefaults();
+        _preferences = preferences;
         _manager = new HotKeyManager(preferences, new Ta.HotKeys.Win32HotKeyRegistrar(_host.WindowHandle));
 
         // WM_HOTKEY → manager.invoke(id) → 应用层的截图模式回调。
@@ -115,6 +117,24 @@ public sealed class PlatformHotKeyService : IHotKeyService, IDisposable
     /// 超时给 0 —— 循环自己已经 Sleep 过了，这里只负责把已排队的消息取完。
     /// </summary>
     public void Pump() => _host.PumpPending(0);
+
+    /// <summary>snapkit：设置里存着的快捷键（不管现在有没有注册成功）。</summary>
+    public IReadOnlyDictionary<Ta.HotKeys.GlobalHotKeyAction, Ta.HotKeys.HotKeyShortcut> Shortcuts =>
+        _preferences.AllShortcuts();
+
+    /// <summary>snapkit：改一个快捷键，失败返回原因。</summary>
+    public string? TryChange(Ta.HotKeys.GlobalHotKeyAction action, Ta.HotKeys.HotKeyShortcut shortcut)
+    {
+        ThrowIfDisposed();
+        return _manager.TryChange(action, shortcut);
+    }
+
+    /// <summary>snapkit：暂时放开全部快捷键，用 <see cref="Reload"/> 恢复。</summary>
+    public void Pause()
+    {
+        ThrowIfDisposed();
+        _manager.Pause();
+    }
 
     private void OnHotKeyPressed(object? sender, int hotKeyId) => _manager.Invoke(hotKeyId);
 

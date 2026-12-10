@@ -39,6 +39,7 @@ public sealed class RecordingHud : UiThreadWindow
     private IntPtr _fontTime;
     private IntPtr _fontButton;
     private int _hover = -1;
+    private int _pressed = -1;
     private bool _blink;
 
     private readonly Native.RECT _pauseButton;
@@ -135,9 +136,17 @@ public sealed class RecordingHud : UiThreadWindow
             case Native.WM_SETCURSOR:
                 return new IntPtr(1);
 
+            case Native.WM_LBUTTONDOWN:
+                _pressed = Hit(ToPoint(lParam));
+                return IntPtr.Zero;
+
+            // 按下和松开在同一个按钮上才算点。截图工具栏按下就启动，这个条会立刻出现在鼠标下面，
+            // 松手那一下不能算成点了“取消”。
             case Native.WM_LBUTTONUP:
                 var hit = Hit(ToPoint(lParam));
-                if (hit >= 0)
+                var clicked = hit >= 0 && hit == _pressed;
+                _pressed = -1;
+                if (clicked)
                 {
                     ButtonPressed?.Invoke((RecordingHudButton)hit);
                     Render();

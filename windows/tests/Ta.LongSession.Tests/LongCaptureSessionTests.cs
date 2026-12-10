@@ -261,6 +261,34 @@ public sealed class LongCaptureSessionTests
         }
     }
 
+    [Fact]
+    public void 只有松开没有按下_不算点了按钮()
+    {
+        // 工具栏按下鼠标就启动长截图，控制条出现在鼠标下面，松手那一下曾经被当成点了“取消”。
+        using var hud = new LongCaptureHud();
+        var pressed = new List<HudButton>();
+        hud.ButtonPressed += pressed.Add;
+        hud.Start(new CaptureSelection { GlobalRect = new RectD(300, 200, 500, 300), ScreenFrame = new RectD(0, 0, 1920, 1080) });
+        try
+        {
+            var bar = FindWindowW("SnapkitLongCaptureBar", null);
+            var cancel = (IntPtr)(384 | (30 << 16));
+            SendMessageW(bar, 0x202, IntPtr.Zero, cancel);
+            Assert.Empty(pressed);
+
+            SendMessageW(bar, 0x201, 1, cancel);
+            SendMessageW(bar, 0x202, IntPtr.Zero, cancel);
+            Assert.Equal(new[] { HudButton.Cancel }, pressed);
+        }
+        finally
+        {
+            hud.Close();
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern IntPtr FindWindowW(string className, string? title);
 

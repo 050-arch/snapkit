@@ -60,7 +60,15 @@ public sealed class RecordingSessionRealMachineTests : IDisposable
         var x = button == RecordingHudButton.Cancel
             ? RecordingHudLayout.Width - 6 - 26
             : RecordingHudLayout.Width - 6 - 52 - 6 - 32;
-        PostMessage(hud, WM_LBUTTONUP, IntPtr.Zero, (IntPtr)((RecordingHudLayout.Height / 2 << 16) | x));
+        var point = (IntPtr)((RecordingHudLayout.Height / 2 << 16) | x);
+
+        // 只有松开（点工具栏时的那一下）不算点按钮。
+        PostMessage(hud, WM_LBUTTONUP, IntPtr.Zero, point);
+        await Task.Delay(300);
+        Assert.True(session.IsActive);
+
+        PostMessage(hud, WM_LBUTTONDOWN, (IntPtr)1, point);
+        PostMessage(hud, WM_LBUTTONUP, IntPtr.Zero, point);
 
         var outcome = await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(session.IsActive);
@@ -136,6 +144,7 @@ public sealed class RecordingSessionRealMachineTests : IDisposable
         throw new TimeoutException($"等不到窗口 {className}");
     }
 
+    private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONUP = 0x0202;
     private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
 

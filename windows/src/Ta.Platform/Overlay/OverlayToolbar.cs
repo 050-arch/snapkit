@@ -18,6 +18,7 @@ public enum ToolbarIcon
     Translate,
     ExtractText,
     AiVision,
+    FullScreen,
     LongCapture,
     Record,
     Beautify,
@@ -35,12 +36,14 @@ public enum ToolbarIcon
 /// <param name="Action">动作索引，由宿主定义并映射回动作枚举；<see cref="CancelAction"/> 表示退出截图。</param>
 /// <param name="StartsGroup">是否在本按钮前画分组分隔线（对标微信：标注 | 智能 | 文件 | 取消/完成）。</param>
 /// <param name="Tool">非 null 时这是一个标注工具开关（snapkit M3a），点击只切换工具，不结束截图。</param>
+/// <param name="WholeScreen">不管选区多大，对整个屏幕执行动作。</param>
 public sealed record ToolbarItem(
     ToolbarIcon Icon,
     string Tooltip,
     int Action,
     bool StartsGroup = false,
-    AnnotationTool? Tool = null)
+    AnnotationTool? Tool = null,
+    bool WholeScreen = false)
 {
     /// <summary>覆盖层本地处理的“取消”，不回传给宿主。</summary>
     public const int CancelAction = -1;
@@ -496,6 +499,13 @@ internal static class ToolbarPainter
                 // 铅笔：斜向笔杆 + 笔尖 + 笔尾分隔线
                 g.DrawPolygon(pen, new[] { P(13.5f, 3.5f), P(16.5f, 6.5f), P(7f, 16f), P(3.5f, 16.5f), P(4f, 13f) });
                 g.DrawLine(pen, P(11.5f, 5.5f), P(14.5f, 8.5f));
+                break;
+
+            case ToolbarIcon.FullScreen:
+                // 显示器：屏幕 + 底座（旁边两个按钮已经是四角方框，不再用四角）
+                g.DrawRectangle(pen, x + 2.5f, y + 3.5f, 15, 10);
+                g.DrawLine(pen, P(10, 13.5f), P(10, 16.5f));
+                g.DrawLine(pen, P(6.5f, 16.5f), P(13.5f, 16.5f));
                 break;
 
             case ToolbarIcon.Translate:

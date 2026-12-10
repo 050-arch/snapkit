@@ -397,6 +397,27 @@ public sealed class SelectionOverlay : IDisposable
         Complete(OverlayOutcome.Selected(selection, trigger, action, annotations));
     }
 
+    /// <summary>工具栏“截全屏”：不管选区多大，对整个屏幕执行动作。</summary>
+    private void CompleteWholeScreen(OverlayState state, int action)
+    {
+        state.TextInput?.Commit();
+        state.Annotations.CancelDraft();
+
+        // 标注坐标是相对选区的；输出换成全屏后要挪到原来的位置上。
+        var origin = state.SelectionOrEmpty;
+        var annotations = state.Annotations.HasOperations
+            ? state.Annotations.Operations
+                .Select(operation => AnnotationGeometry.Translate(operation, origin.Left, origin.Top))
+                .ToList()
+            : null;
+
+        state.Model.SetSelection(state.Model.Bounds);
+        if (state.ScreenSelection() is { } screen)
+        {
+            Complete(OverlayOutcome.Selected(screen, OverlayTrigger.Drag, action, annotations));
+        }
+    }
+
     private static void Undo(OverlayState state)
     {
         if (state.Annotations.Undo())
@@ -668,6 +689,10 @@ public sealed class SelectionOverlay : IDisposable
                     else if (item.Action == ToolbarItem.CancelAction)
                     {
                         Complete(OverlayOutcome.Cancelled());
+                    }
+                    else if (item.WholeScreen)
+                    {
+                        CompleteWholeScreen(state, item.Action);
                     }
                     else
                     {

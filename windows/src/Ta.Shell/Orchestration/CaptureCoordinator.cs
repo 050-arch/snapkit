@@ -111,6 +111,13 @@ public sealed class CaptureCoordinator
             return CaptureOutcome.Completed("正在结束录屏");
         }
 
+        // snapkit：长截图同理，再按一次截图快捷键 = 完成。
+        if (_longSession is { IsActive: true } longSession)
+        {
+            longSession.RequestFinish();
+            return CaptureOutcome.Completed("正在完成长截图");
+        }
+
         // 1. 取消上一个进行中的任务（:142）。
         //    Mac 版用 processingTask?.cancel()；这里用 CTS 保证新任务开始时旧任务一定停下。
         CancelActiveJob();
@@ -503,16 +510,15 @@ public sealed class CaptureCoordinator
         int jobId,
         CancellationToken cancellationToken)
     {
-        Show(ResultBarKind.Processing, "长截图已开始",
-            "以选区顶部为起点，snapkit 会自动锁定滚动区域并持续采集到底部", autoHide: true);
-
-        var ticket = CaptureTicket();
         var sessionOutcome = await session.RunAsync(selection, cancellationToken);
+
+        // 点“完成”就是要这张图，凭据在完成时取：滚动途中复制过别的东西也照样覆盖。
+        var ticket = CaptureTicket();
 
         switch (sessionOutcome)
         {
             case var cancelled when cancelled.WasCancelled:
-                Show(ResultBarKind.Warning, "已取消长截图", "采集帧已从内存清除", autoHide: true);
+                Show(ResultBarKind.Warning, "已取消长截图", "截到的内容已丢弃", autoHide: true);
                 return CaptureOutcome.Cancelled();
 
             case var failed when failed.FailureMessage is not null:
@@ -529,13 +535,7 @@ public sealed class CaptureCoordinator
     }
 
     /// <summary>
-    /// 长截图收尾：复制第 1 段到剪贴板 + 汇报统计。
-    /// 对应 Mac 版 :858-903。
-    ///
-    /// 与 Mac 版的差异：Mac 版在这里还调用 <c>ImageExportService.save(images)</c>
-    /// 把分段落盘。落盘需要 <see cref="IScreenshotExporter"/>，
-    /// 而本任务的边界是「编排」—— 导出器仍由其他模块提供，
-    /// 因此当前只做复制与汇报，保存留待导出器接入（见报告的「仍是桩」一节）。
+    /// 长截图收尾：复制到剪贴板并汇报。长到要分成几张时剪贴板放不下，全部存到 图片\snapkit。
     /// </summary>
     private async Task<CaptureOutcome> FinishLongCaptureAsync(
         Contracts.LongCaptureOutcome session,
@@ -553,29 +553,23 @@ public sealed class CaptureCoordinator
             cancellationToken);
 
         var totalHeight = session.Images.Sum(i => i.Height);
-        var detail = $"{first.Width} × {totalHeight} · {session.AcceptedFrames} 个有效画面";
-
-        if (session.SkippedFrames > 0)
-        {
-            detail += $" · 跳过 {session.SkippedFrames} 帧";
-        }
-
-        if (session.ReviewedSeams > 0)
-        {
-            detail += $" · {session.ReviewedSeams} 个低置信度接缝";
-        }
+        var copied = copyOutcome.Kind == CaptureOutcomeKind.Completed;
+        var detail = $"{first.Width} × {totalHeight}" + (copied ? " · 按 Ctrl+V 粘贴" : " · 没能复制到剪贴板");
 
         if (session.Images.Count > 1)
         {
-            detail += $" · 已分为 {session.Images.Count} 段";
+            foreach (var image in session.Images)
+            {
+                await _router.ExecuteAsync(
+                    new CaptureActionRouter.ActionRequest(
+                        CaptureQuickAction.QuickSave, image, default, ticket, jobIsLatest, jobId),
+                    cancellationToken);
+            }
+
+            detail = $"{first.Width} × {totalHeight} · 太长，分成 {session.Images.Count} 张存到了 图片\\snapkit";
         }
 
-        // 对应 Mac 版 :884-886 —— 复制成功与否都要如实写进 detail。
-        detail += copyOutcome.Kind == CaptureOutcomeKind.Completed
-            ? (session.Images.Count > 1 ? " · 已复制第 1 段" : " · 已复制")
-            : " · 未覆盖已变化的剪贴板";
-
-        Show(ResultBarKind.Success, "长截图已生成", detail, autoHide: true);
+        Show(ResultBarKind.Success, copied ? "长截图已复制" : "长截图已生成", detail, autoHide: true);
         return CaptureOutcome.Completed("长截图已生成");
     }
 

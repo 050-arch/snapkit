@@ -55,7 +55,8 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
         new(ToolbarIcon.Translate, "翻译", (int)CaptureQuickAction.TranslateText, StartsGroup: true),
         new(ToolbarIcon.ExtractText, "提取文字", (int)CaptureQuickAction.LocalOcr),
         new(ToolbarIcon.AiVision, "AI 识图", (int)CaptureQuickAction.Multimodal),
-        new(ToolbarIcon.LongCapture, "长截图", (int)CaptureQuickAction.LongCapture),
+        new(ToolbarIcon.FullScreen, "截全屏（直接复制整个屏幕）", (int)CaptureQuickAction.CopyImage, WholeScreen: true),
+        new(ToolbarIcon.LongCapture, "长截图（往下滚，拼成一张）", (int)CaptureQuickAction.LongCapture),
         new(ToolbarIcon.Record, "录屏（再按一次截图快捷键可结束）", (int)CaptureQuickAction.Record),
         new(ToolbarIcon.Beautify, "美化（开发中）", (int)CaptureQuickAction.Beautify),
 

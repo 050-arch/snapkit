@@ -182,6 +182,36 @@ internal sealed class PixelCanvas : IDisposable
         Native.BitBlt(hdc, destination.left, destination.top, _width, _height, _memDc, 0, 0, Native.SRCCOPY);
     }
 
+    /// <summary>把一张 RGBA 图原样贴到画布上（越界部分裁掉）。</summary>
+    public void DrawImage(Ta.Core.Imaging.RgbaBitmap image, int left, int top)
+    {
+        if (_bits == IntPtr.Zero)
+        {
+            return;
+        }
+
+        // GDI 的绘制是攒批执行的，直接写像素前要先让它落地。
+        GdiFlush();
+
+        var columns = Math.Min(image.Width, _width - left);
+        var row = new byte[columns * 4];
+        for (var y = 0; y < Math.Min(image.Height, _height - top); y++)
+        {
+            for (var x = 0; x < columns; x++)
+            {
+                var source = (y * image.Stride) + (x * 4);
+                row[x * 4] = image.Pixels[source + 2];
+                row[(x * 4) + 1] = image.Pixels[source + 1];
+                row[(x * 4) + 2] = image.Pixels[source];
+            }
+
+            Marshal.Copy(row, 0, _bits + ((((top + y) * _width) + left) * 4), row.Length);
+        }
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern bool GdiFlush();
+
     /// <summary>把一张位图缩放画到画布上（≈ .interpolation(.high)）。</summary>
     public void DrawBitmapScaled(IntPtr bitmapDc, int srcWidth, int srcHeight, Native.RECT dest)
     {

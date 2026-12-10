@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Build the snapkit portable ZIP (self-contained win-x64, no .NET install needed).
 
@@ -76,36 +76,38 @@ https://github.com/PaddlePaddle/PaddleOCR) in the ONNX conversion published by R
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'NOTICE.txt')
 
 @"
-snapkit $version (portable, Windows 10 2004+ / Windows 11, x64)
+snapkit $version 使用说明（Windows 10 2004 以上 / Windows 11，64 位）
 
-Start
-  Double-click snapkit.exe. It lives in the tray; no installer, no .NET install needed.
-  Press Alt+A to capture (like WeChat). Select a region, then pick an action on the toolbar:
-  annotate, translate, extract text, AI, long screenshot, record, save, pin, or Enter to copy.
-  Record (the red dot) records the selected region to MP4 with the computer's sound;
-  press Alt+A again or click 完成 to stop. To also record your microphone, turn on
-  Settings -> 常规 -> 录屏时录麦克风.
-  Extract text and translate run text recognition on this PC (PaddleOCR, no upload). The result
-  keeps the screenshot's layout: same line breaks, blank lines, indentation and columns, and the
-  letters exactly as shown. Translation goes line by line, so the translation has the same lines.
-  The other actions have no hotkey by default; bind them in Settings -> 快捷键 if you want.
-  If Alt+A does nothing, another app (e.g. WeChat) holds it: change one of the two.
-  Settings: tray icon -> 设置, or run snapkit.Settings.exe.
+一、打开
+  1. 先把 ZIP 整个解压到一个文件夹，比如 D:\snapkit。不要在压缩包里直接运行。
+  2. 双击 snapkit.exe。不用安装，打开后在屏幕右下角的托盘里。
+  3. 如果弹出“Windows 已保护你的电脑”，点“更多信息”，再点“仍要运行”。
+     这是因为程序没有购买数字签名。
 
-Data
-  Settings, keys (DPAPI-encrypted) and logs: %LOCALAPPDATA%\snapkit
-  Quick-save screenshots (Ctrl+S in the capture overlay): Pictures\snapkit
-  Screen recordings: Videos\snapkit (the file is also copied, so Ctrl+V pastes it into a chat)
+二、截图
+  按 Alt+A，拖动框选，然后在工具栏里选要做的事；按 Enter 或双击就是复制。
+  按了没反应，多半是微信占用了 Alt+A。到微信 设置 -> 快捷键 里改掉微信的截图键，
+  或者到 snapkit 设置 -> 快捷键 里换一个键。
 
-Command line / Agent
-  ta.exe is the CLI for agents and scripts (for example: ta.exe status).
+  截全屏    工具栏上的“截全屏”，直接复制整个屏幕。
+  长截图    框住要截的内容，点“长截图”，用鼠标滚轮慢慢往下翻，旁边的小图会跟着变长，
+            截够了点“完成”，直接就能粘贴。也可以点“自动滚动”，一直滚到底。
+  录屏      点红点开始，再按一次 Alt+A 结束。视频在“视频\snapkit”，同时已复制。
+  提取文字  在本机识别，不上传。
+  翻译、AI 识图  要先在 设置 -> AI 模型 里填自己的 API Key。
 
-Start at login
-  Press Win+R, run shell:startup, and put a shortcut to snapkit.exe there.
+  点托盘图标，能看到最近的截图和录屏。
 
-Uninstall
-  Quit snapkit from the tray, delete this folder, and optionally delete
-  %LOCALAPPDATA%\snapkit.
+三、文件在哪
+  自动保存的截图  图片\snapkit\最近截图（只留最近 200 张，可在 设置 -> 常规 关掉）
+  录屏            视频\snapkit
+  设置和日志      %LOCALAPPDATA%\snapkit（API Key 加密保存，只有本机本账户能解开）
+
+四、不想用了
+  snapkit 默认开机自动启动，可在 设置 -> 常规 关掉。
+  卸载：先关掉开机自动启动，再从托盘退出，删掉这个文件夹。
+
+ta.exe 是给 AI Agent 和脚本用的命令行工具，平时不用管。
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'README.txt')
 
 Write-Host "==> zip $zip" -ForegroundColor Cyan

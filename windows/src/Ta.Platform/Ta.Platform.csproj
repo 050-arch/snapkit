@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Ta.Annotation" />
+    <InternalsVisibleTo Include="snapkit" />
     <InternalsVisibleTo Include="Ta.Platform.Tests" />
     <InternalsVisibleTo Include="Ta.Annotation.Tests" />
   </ItemGroup>

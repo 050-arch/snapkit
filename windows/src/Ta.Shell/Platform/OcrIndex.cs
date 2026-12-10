@@ -78,6 +78,17 @@ public sealed class OcrIndex
         }
     }
 
+    /// <summary>认字的设置变了，以前认的都不算数。</summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+        }
+
+        Save();
+    }
+
     public void Save()
     {
         try

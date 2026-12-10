@@ -36,6 +36,7 @@ let items = [];
 let settings = {};
 let hotKeys = { items: [] };
 let models = { items: [], presets: [] };
+let reader = {};
 let page = 'home';
 let current = null;   // 选中的那张
 let query = '';
@@ -58,7 +59,7 @@ async function refresh(jump) {
 }
 
 function takeState(state) {
-  ({ items, settings, hotKeys, models } = state);
+  ({ items, settings, hotKeys, models, reader } = state);
   document.querySelectorAll('.shortcut').forEach((k) => { k.textContent = mainKeys().join(' '); });
 }
 
@@ -245,7 +246,7 @@ function renderWhat() {
 
 // ── 设置 ──────────────────────────────────────────────
 
-const tabs = [['general', '常规'], ['keys', '快捷键'], ['models', 'AI 模型']];
+const tabs = [['general', '常规'], ['keys', '快捷键'], ['translate', '翻译'], ['read', '取字'], ['models', 'AI 模型']];
 let tab = 'general';
 
 function renderSettings() {
@@ -254,10 +255,10 @@ function renderSettings() {
   const box = el(`<div class="settings" data-tab="${tab}"><div class="sheet"><div class="tabs" role="tablist" aria-label="设置"></div><div class="card" role="tabpanel"></div></div></div>`);
   tabs.forEach(([id, label]) => {
     const b = el(`<button role="tab" aria-selected="${id === tab}">${label}</button>`);
-    b.onclick = () => { tab = id; editing = null; stopRecording(); render(); };
+    b.onclick = () => { openSettings(id); };
     box.querySelector('.tabs').append(b);
   });
-  ({ general: generalTab, keys: keysTab, models: modelsTab })[tab](box.querySelector('.card'));
+  ({ general: generalTab, keys: keysTab, translate: translateTab, read: readTab, models: modelsTab })[tab](box.querySelector('.card'));
   $('main').replaceChildren(box);
   box.scrollTop = top;
 }
@@ -290,15 +291,34 @@ function group(...children) {
 
 const adopt = (state) => { if (state) { takeState(state); render(); } };
 
-function generalTab(card) {
-  const set = async (key, value) => adopt(await tryIt(call('set', { key, value: String(value) })));
-  const toggleRow = (title, detail, key) => {
-    const s = el(`<button class="sw" role="switch" aria-checked="${settings[key]}"></button>`);
-    s.setAttribute('aria-label', title);
-    s.onclick = () => set(key, !settings[key]);
-    addRow(card, title, detail, s);
-  };
+async function set(key, value) {
+  adopt(await tryIt(call('set', { key, value: String(value) })));
+}
 
+function toggleRow(card, title, detail, key) {
+  const s = el(`<button class="sw" role="switch" aria-checked="${settings[key]}"></button>`);
+  s.setAttribute('aria-label', title);
+  s.onclick = () => set(key, !settings[key]);
+  addRow(card, title, detail, s);
+}
+
+// choices：[值, 显示的字]；存着的值不在里面就补上。
+function selectRow(card, title, detail, key, choices) {
+  const now = String(settings[key]);
+  const s = el('<select></select>');
+  s.setAttribute('aria-label', title);
+  (choices.some(([v]) => v === now) ? choices : [...choices, [now, now]]).forEach(([v, label]) => {
+    const o = el('<option></option>');
+    o.value = v;
+    o.textContent = label;
+    s.append(o);
+  });
+  s.value = now;
+  s.onchange = () => set(key, s.value);
+  addRow(card, title, detail, s);
+}
+
+function generalTab(card) {
   addRow(card, '文件存在哪', settings.folder
     ? `${settings.folder} 里的“截图”和“录屏”`
     : `截图在 ${settings.screenshots}，录屏在 ${settings.recordings}`, group(
@@ -306,15 +326,13 @@ function generalTab(card) {
     button('看录屏', () => tryIt(call('openFolder', { kind: 'recordings' }))),
     button('换位置', changeFolder)));
 
-  toggleRow('留住每一张截图', '只存在这台电脑上。关掉后，复制过的图就找不回来了', 'saveHistory');
-  const keep = el('<select aria-label="最多留多少张"><option value="200">最近 200 张</option><option value="500">最近 500 张</option><option value="1000">最近 1000 张</option><option value="0">全部留着</option></select>');
-  keep.value = String(settings.historyKeep);
-  keep.onchange = () => set('historyKeep', keep.value);
-  addRow(card, '最多留多少', '超过后自动删掉最早的；录屏和你自己保存的图不会删', keep);
-  toggleRow('开机自动启动', '登录 Windows 后在右下角安静待着', 'launchAtLogin');
-  toggleRow('录屏时录电脑声音', '电脑里正在放的声音', 'recordSystemAudio');
-  toggleRow('录屏时录麦克风', '你说的话；最好戴耳机，免得有回声', 'recordMicrophone');
-  addRow(card, '翻译成什么语言、取字怎么认', '这些细节在另一个窗口里', button('打开', () => tryIt(call('advanced'))));
+  toggleRow(card, '留住每一张截图', '只存在这台电脑上。关掉后，复制过的图就找不回来了', 'saveHistory');
+  selectRow(card, '最多留多少', '超过后自动删掉最早的；录屏和你自己保存的图不会删', 'historyKeep',
+    [['200', '最近 200 张'], ['500', '最近 500 张'], ['1000', '最近 1000 张'], ['0', '全部留着']]);
+  toggleRow(card, '开机自动启动', '登录 Windows 后在右下角安静待着', 'launchAtLogin');
+  toggleRow(card, '录屏时录电脑声音', '电脑里正在放的声音', 'recordSystemAudio');
+  toggleRow(card, '录屏时录麦克风', '你说的话；最好戴耳机，免得有回声', 'recordMicrophone');
+  addRow(card, '其他不常用的设置', '在另一个窗口里', button('打开', () => tryIt(call('advanced'))));
 }
 
 // ── 设置：快捷键 ──
@@ -399,6 +417,91 @@ window.addEventListener('keydown', (e) => {
   changeKey(recording, m ? m[1].charCodeAt(0) : e.keyCode, e);
 }, true);
 window.addEventListener('blur', stopRecording);
+
+// ── 设置：翻译 ──
+
+const same = (list) => list.map((x) => [x, x]);
+
+function translateTab(card) {
+  if (!models.items.some((m) => m.hasKey)) {
+    addRow(card, '还没接上 AI，翻译用不了', '', button('去接上', () => openSettings('models'), 'blue'));
+  }
+  selectRow(card, '翻译成', '', 'translationTargetLanguage',
+    same(['简体中文', '繁体中文', '英文', '日文', '韩文', '法文', '德文', '西班牙文', '俄文', '葡萄牙文', '泰文', '越南文']));
+  selectRow(card, '原文是', '', 'translationSourceLanguage',
+    same(['自动检测', '英文', '简体中文', '日文', '韩文']));
+  selectRow(card, '译文放哪', '都会同时复制好译文', 'translationDefaultMode',
+    [['textOnly', '单独显示文字'], ['fullImage', '盖在原图的字上'], ['bilingualImage', '附在原图下面']]);
+  toggleRow(card, '字认不清时，让 AI 直接看图', '只有这时才会把截图发给 AI；平时只发文字', 'translationUsesVisionFallback');
+}
+
+// ── 设置：取字 ──
+
+let choosing = null;   // 正在填的联网认字服务：{ engine, url, model, mode, key }
+
+function readTab(card) {
+  const now = choosing ? choosing.engine : reader.engine;
+  const pick = el('<select aria-label="用什么认字"><option value="local">这台电脑</option><option value="oxr">OXR（适合表格、公式）</option><option value="deepSeekOCR2">DeepSeek-OCR-2</option></select>');
+  pick.value = now;
+  pick.onchange = async () => {
+    choosing = pick.value === 'local' ? null : startChoosing(pick.value);
+    if (!choosing && reader.engine !== 'local') adopt(await tryIt(call('saveReader', { engine: 'local' }), '换好了'));
+    else render();
+  };
+  addRow(card, '用什么认字', now === 'local' ? '图片不会传出去' : '截图会发到下面填的地址去认', pick);
+  if (now !== 'local') { card.append(readerForm(choosing || (choosing = startChoosing(now)))); return; }
+
+  toggleRow(card, '把断开的行接起来', '认网页、文章里的长段落时用；平时换行和原图一样', 'mergeWrappedLines');
+  const key = hotKeys.items.find((k) => k.action === 'intelligentCapture');
+  if ((key && key.keys.length) || settings.recognitionRoute !== 'localOCR') {
+    selectRow(card, '用快捷键取字时', '', 'recognitionRoute',
+      [['localOCR', '直接认字'], ['smart', '认不清再问要不要用 AI'], ['multimodal', '交给 AI 看']]);
+  }
+}
+
+function startChoosing(engine) {
+  return engine === 'oxr'
+    ? { engine, url: reader.oxrUrl, key: '' }
+    : { engine, url: reader.deepSeekUrl, model: reader.deepSeekModel, mode: reader.markdown ? 'documentMarkdown' : 'plainText' };
+}
+
+function readerForm(draft) {
+  const oxr = draft.engine === 'oxr';
+  const form = el(`<form class="form" autocomplete="off">
+    <label>服务地址<input name="url" spellcheck="false" placeholder="${oxr ? 'http://127.0.0.1:8000/api/v1' : 'http://127.0.0.1:8000/v1'}"></label>
+    ${oxr ? '<label>API Key<input name="key" type="password" spellcheck="false" autocomplete="new-password"></label>'
+      : '<div class="two"><label>模型<input name="model" spellcheck="false"></label><label>认出来的格式<select name="mode"><option value="plainText">纯文字</option><option value="documentMarkdown">Markdown</option></select></label></div>'}
+    <p class="result bad" role="status"></p>
+    <div class="btns"><button class="blue" type="submit">用这个</button></div></form>`);
+  const f = form.elements;
+  ['url', 'key', 'model', 'mode'].forEach((n) => {
+    if (!f[n]) return;
+    f[n].value = draft[n] || '';
+    f[n].oninput = f[n].onchange = () => { draft[n] = f[n].value; };
+  });
+  if (oxr) {
+    f.key.placeholder = reader.oxrHasKey ? '已经存好了，不换就空着' : '自己搭的服务可以空着';
+    form.querySelector('.btns').append(button('试试免费的', () => ask('用 SoMark 的免费服务？',
+      '每次取字都会把截图传到 SoMark 的服务器，别用来认聊天记录、密码和证件。它没有隐私说明，有时要等十来秒，也可能停掉。', [
+        ['不用了', () => {}],
+        ['用', () => save({ engine: 'oxr', url: reader.oxrFreeUrl, key: '' })],
+      ])));
+  }
+
+  async function save(what) {
+    try {
+      const state = await call('saveReader', what);
+      choosing = null;
+      tell('换好了');
+      adopt(state);
+    } catch (e) {
+      form.querySelector('.result').textContent = e.message;
+    }
+  }
+
+  form.onsubmit = (e) => { e.preventDefault(); save(draft); };
+  return form;
+}
 
 // ── 设置：AI 模型 ──
 
@@ -541,9 +644,11 @@ function ask(title, text, choices) {
 // ── 顶栏和键盘 ────────────────────────────────────────
 
 function openSettings(which) {
+  stopRecording();
   page = 'settings';
   tab = which;
   editing = null;
+  choosing = null;
   render();
 }
 
@@ -552,7 +657,7 @@ function toggle(menu, button) {
   button.setAttribute('aria-expanded', String(!menu.hidden));
 }
 
-document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => { stopRecording(); editing = null; page = b.dataset.page; render(); }; });
+document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => { stopRecording(); editing = null; choosing = null; page = b.dataset.page; render(); }; });
 $('shoot').onclick = () => tryIt(call('capture', { mode: 'interactive' }));
 $('shootMore').onclick = () => toggle($('shootMenu'), $('shootMore'));
 $('shootMenu').onclick = (e) => {

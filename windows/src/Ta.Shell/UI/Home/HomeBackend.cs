@@ -31,7 +31,9 @@ public sealed record HomeServices
 
     public required HomeModels Models { get; init; }
 
-    /// <summary>打开详细设置（取字、翻译的细节还在原来的设置窗里）。</summary>
+    public required HomeReader Reader { get; init; }
+
+    /// <summary>打开原来的设置窗（剩下几项不常用的还在那里）。</summary>
     public required Action OpenAdvancedSettings { get; init; }
 
     /// <summary>让用户选一个文件夹；取消返回 null。</summary>
@@ -125,6 +127,11 @@ public sealed class HomeBackend
                 _services.Models.Use(Text(data, "id"));
                 return State();
 
+            case "saveReader":
+                _services.Reader.Save(data);
+                _services.Text.Clear();
+                return State();
+
             case "keyPage":
                 _services.Models.OpenKeyPage(Text(data, "preset"));
                 return null;
@@ -143,14 +150,16 @@ public sealed class HomeBackend
     /// 用户没点过的图绝不能自动传出去。
     /// </summary>
     public IReadOnlyList<string> WithoutText() =>
-        _services.Settings.ReadString(SettingKeys.OcrEngine, "appleVision") is "deepSeekOCR2" or "oxr"
+        !_services.Reader.IsLocal
         ? Array.Empty<string>()
         : CaptureHistory.Latest(MaximumItems)
         .Where(item => item.Kind == RecentCaptureKind.Screenshot && _services.Text.Known(item.Path) is null)
         .Select(item => item.Path)
         .ToList();
 
-    public Task HandleTextAsync(string path) => _services.Text.ReadAsync(path);
+    /// <summary>后台认一张。每张都重新确认是本机认字：用户可能刚刚换成了联网服务。</summary>
+    public Task HandleTextAsync(string path) =>
+        _services.Reader.IsLocal ? _services.Text.ReadAsync(path) : Task.CompletedTask;
 
     public void SaveText() => _services.Text.Save();
 
@@ -178,7 +187,19 @@ public sealed class HomeBackend
                 historyKeep = _services.Settings.ReadInt(SettingKeys.HistoryKeep, CaptureHistory.DefaultKeep),
                 recordSystemAudio = _services.Settings.ReadBool(SettingKeys.RecordSystemAudio, true),
                 recordMicrophone = _services.Settings.ReadBool(SettingKeys.RecordMicrophone, false),
+                translationTargetLanguage = _services.Settings.ReadString(SettingKeys.TranslationTargetLanguage, "简体中文"),
+                translationSourceLanguage = _services.Settings.ReadString(SettingKeys.TranslationSourceLanguage, "自动检测"),
+                translationDefaultMode = CaptureSettings.Load(_services.Settings).TranslationDefaultMode switch
+                {
+                    TranslationMode.FullImage => "fullImage",
+                    TranslationMode.Bilingual => "bilingualImage",
+                    _ => "textOnly",
+                },
+                translationUsesVisionFallback = _services.Settings.ReadBool(SettingKeys.TranslationUsesVisionFallback, true),
+                mergeWrappedLines = _services.Settings.ReadBool(SettingKeys.MergeWrappedLines, false),
+                recognitionRoute = CaptureSettings.Load(_services.Settings).RecognitionRoute.RawValue(),
             },
+            reader = _services.Reader.Describe(),
             hotKeys = HomeHotKeyRules.Describe(_services.HotKeys),
             models = _services.Models.Describe(),
         };
@@ -217,12 +238,20 @@ public sealed class HomeBackend
     private void Set(string key, string value)
     {
         if (key is not (SettingKeys.LaunchAtLogin or SettingKeys.SaveHistory or SettingKeys.HistoryKeep
-            or SettingKeys.RecordSystemAudio or SettingKeys.RecordMicrophone))
+            or SettingKeys.RecordSystemAudio or SettingKeys.RecordMicrophone
+            or SettingKeys.TranslationTargetLanguage or SettingKeys.TranslationSourceLanguage
+            or SettingKeys.TranslationDefaultMode or SettingKeys.TranslationUsesVisionFallback
+            or SettingKeys.MergeWrappedLines or SettingKeys.RecognitionRoute))
         {
             throw new InvalidOperationException($"不能改这个设置：{key}");
         }
 
         _services.Settings.Write(key, value);
+        if (key == SettingKeys.MergeWrappedLines)
+        {
+            _services.Text.Clear();
+        }
+
         _services.SettingsChanged();
     }
 

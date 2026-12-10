@@ -399,6 +399,7 @@ internal static class Program
             HotKeys = new HomeHotKeys(hotKeys, () => app, mainActions, hotKeyPause),
             Models = new UI.Home.HomeModels(
                 catalog.Profiles, new Ta.Settings.Services.ProviderConnectionTests(catalog.Profiles)),
+            Reader = new UI.Home.HomeReader(settings, secrets),
             PickFolder = window.PickFolder,
             SettingsChanged = () => Interlocked.Exchange(ref hotKeysReloadPending, 1),
             OpenAdvancedSettings = () => SettingsAppLauncher.ShowSettings(tray),

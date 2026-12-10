@@ -128,6 +128,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             ToolbarItems = request.ShowsActionToolbar ? ToolbarItems : null,
             QuickSaveAction = (int)CaptureQuickAction.QuickSave,
             AnnotationRenderer = RenderAnnotations,
+            TextStyle = LoadTextStyle(),
         });
 
         OverlayOutcome outcome;
@@ -138,6 +139,7 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             var pending = _overlay.ShowAsync(cancellationToken);
             Ta.Shell.Orchestration.CaptureLatency.MarkOverlayShown();
             outcome = await pending;
+            SaveTextStyle(_overlay.TextStyle);
         }
         catch (OperationCanceledException)
         {
@@ -167,6 +169,39 @@ public sealed class PlatformSelectionOverlay : ISelectionOverlay, IDisposable
             + $"映射={selectedAction?.ToString() ?? "null"}");
 
         return SelectionResult.Selected(outcome.Selection, selectedAction, trigger, outcome.Annotations);
+    }
+
+    /// <summary>写字的样子（字体、字号、颜色）存在这里；null 就不记。启动时由组合根设置。</summary>
+    public static ISettingsStore? Settings { get; set; }
+
+    private const string TextStyleKey = "annotationTextStyle";
+
+    private static TextStyle? LoadTextStyle()
+    {
+        try
+        {
+            return Settings?.Read(TextStyleKey) is { Length: > 0 } json
+                ? System.Text.Json.JsonSerializer.Deserialize<TextStyle>(json)
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static void SaveTextStyle(TextStyle? style)
+    {
+        if (style is null || Settings is null)
+        {
+            return;
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(style);
+        if (json != Settings.Read(TextStyleKey))
+        {
+            Settings.Write(TextStyleKey, json);
+        }
     }
 
     /// <summary>

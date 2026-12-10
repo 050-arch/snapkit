@@ -71,7 +71,7 @@ public sealed class TaAgentAnnotationRenderer
         var drawer = new SoftwareCanvas(canvas);
 
         // 两个滤镜都懒计算一次，且都从 base 生成（Mac:30、49-64）。
-        RgbaBitmap? mosaicImage = null;
+        var mosaicImages = new Dictionary<double, RgbaBitmap>(); // 每种力度各一张
         var blurImages = new Dictionary<int, RgbaBitmap>();
 
         foreach (var element in elements)
@@ -104,7 +104,12 @@ public sealed class TaAgentAnnotationRenderer
                     break;
 
                 case AnnotationOperationType.Mosaic:
-                    mosaicImage ??= ImageFilters.Pixelate(baseImage, element.Mosaic!.Scale);
+                    if (!mosaicImages.TryGetValue(element.Mosaic!.Scale, out var mosaicImage))
+                    {
+                        mosaicImage = ImageFilters.Pixelate(baseImage, element.Mosaic.Scale);
+                        mosaicImages[element.Mosaic.Scale] = mosaicImage;
+                    }
+
                     DrawMosaic(element.Mosaic!, mosaicImage, drawer);
                     break;
 
@@ -274,7 +279,7 @@ public sealed class TaAgentAnnotationRenderer
     /// <summary>文字。对应 Mac:141-157 的 drawText(_:height:context:)。</summary>
     private static void DrawText(AnnotationTextOperation operation, SoftwareCanvas drawer)
     {
-        var contours = GlyphRasterizer.Outlines(operation.Text, operation.FontSize, bold: false);
+        var contours = GlyphRasterizer.Outlines(operation.Text, operation.FontSize, operation.Bold, operation.Font);
         if (contours.Count == 0)
         {
             return;
@@ -284,6 +289,17 @@ public sealed class TaAgentAnnotationRenderer
         // 换算到左上原点画布即「第一条基线在 origin.y + fontSize」。
         var baselineY = operation.Origin.Y + operation.FontSize;
         var color = Rgba.From(operation.Color);
+
+        if (operation.Plate)
+        {
+            var bounds = Ta.Platform.Overlay.AnnotationGeometry.Bounds(AnnotationOperation.CreateText(operation));
+            var pad = operation.FontSize * 0.3;
+            var light = (operation.Color.Red * 0.3) + (operation.Color.Green * 0.59) + (operation.Color.Blue * 0.11) > 0.7;
+            drawer.FillPolygon(
+                StrokeGeometry.Rectangle(new AnnotationRect(
+                    bounds.X - pad, bounds.Y - (pad * 0.3), bounds.Width + (pad * 2), bounds.Height + (pad * 0.8))),
+                Rgba.From(light ? new AnnotationColor(0.13, 0.13, 0.13) : new AnnotationColor(1, 1, 1)));
+        }
 
         foreach (var contour in contours)
         {

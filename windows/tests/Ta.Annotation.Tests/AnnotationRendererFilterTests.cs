@@ -88,6 +88,20 @@ public sealed class AnnotationRendererFilterTests
     }
 
     [Fact]
+    public void 同一张图上两种力度的马赛克各算各的()
+    {
+        using var source = TestImages.HorizontalGradient(160, 80);
+        AnnotationOperation Block(string id, double y, double scale) => AnnotationOperation.CreateMosaic(
+            new AnnotationMosaicOperation(id, AnnotationMosaicMode.Rect, new AnnotationRect(0, y, 160, 40), null, 24, scale));
+
+        var rendered = Renderer.Render(source, null, [Block("a", 0, 10), Block("b", 40, 40)]);
+
+        int Colors(int y) => Enumerable.Range(0, 160).Select(x => TestImages.Pixel(rendered, x, y).R).Distinct().Count();
+        Assert.Equal(16, Colors(20));
+        Assert.Equal(4, Colors(60));
+    }
+
+    [Fact]
     public void 笔刷马赛克沿描边路径覆盖()
     {
         using var source = TestImages.HorizontalGradient(160, 80);

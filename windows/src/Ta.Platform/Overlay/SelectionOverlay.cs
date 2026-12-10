@@ -68,6 +68,9 @@ public sealed class SelectionOverlay : IDisposable
         _uiThread.SetApartmentState(ApartmentState.STA);
     }
 
+    /// <summary>结束时写字用的样子，宿主存下来下次接着用；还没结束时为 null。</summary>
+    public TextStyle? TextStyle { get; private set; }
+
     /// <summary>诊断信息。焦点是否保持不变可自动回归验证。</summary>
     public OverlayDiagnostics Diagnostics { get; private set; } = new();
 
@@ -229,6 +232,11 @@ public sealed class SelectionOverlay : IDisposable
             return;
         }
 
+        if (_options.TextStyle is { } style)
+        {
+            state.Annotations.Style = style;
+        }
+
         if (_options.PresetSelection is { } preset)
         {
             // 预设选区是客户区坐标（UI 冒烟测试用）。
@@ -334,6 +342,10 @@ public sealed class SelectionOverlay : IDisposable
     {
         switch (vk)
         {
+            case KeyboardHook.VkEscape when state.Menu is not null:
+                state.Menu = null;
+                break;
+
             case KeyboardHook.VkEscape:
                 Complete(OverlayOutcome.Cancelled());
                 return;
@@ -475,7 +487,18 @@ public sealed class SelectionOverlay : IDisposable
         state.TookForeground = true;
         state.Model.IsLocked = true;
         box.Changed += () => OnTextChanged(state);
-        box.Done += () => FinishText(state);
+        box.Done += () =>
+        {
+            // 开着小菜单时 Esc 只关菜单。
+            if (state.Menu is not null)
+            {
+                state.Menu = null;
+                Invalidate(state);
+                return;
+            }
+
+            FinishText(state);
+        };
         SetTimer(state.Hwnd, CaretTimer, CaretBlinkMs, IntPtr.Zero);
         OnTextChanged(state);
     }
@@ -492,7 +515,7 @@ public sealed class SelectionOverlay : IDisposable
 
         // 候选框挨着组字的起点。
         var view = TextView.Of(state)!.Value;
-        var caret = TextLayout.CaretAt(view.Text, view.Lines, view.Size,
+        var caret = TextLayout.CaretAt(view.Text, view.Lines, view.Font,
             view.CompositionEnd > view.CompositionStart ? view.CompositionStart : view.SelectionEnd);
         var selection = state.SelectionOrEmpty;
         box.PlaceCaretAt(
@@ -516,6 +539,7 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         state.TextInput = null;
+        state.Menu = null;
         state.TextSelectAnchor = null;
         box.Dispose();
         KillTimer(state.Hwnd, CaretTimer);
@@ -524,9 +548,40 @@ public sealed class SelectionOverlay : IDisposable
         Invalidate(state);
     }
 
+    /// <summary>字体、字号、颜色变了：屏幕上跟着变。</summary>
+    private static void ShowNewStyle(OverlayState state)
+    {
+        RefreshAnnotationLayer(state, exceptIndex: state.Annotations.EditingIndex);
+        OnTextChanged(state);
+        Invalidate(state);
+    }
+
+    private static void ClickPart(OverlayState state, OptionsBarLayout bar, OptionsPart part)
+    {
+        var annotations = state.Annotations;
+        switch (part)
+        {
+            case OptionsPart.Smaller:
+                annotations.SetTextSize(annotations.FontSize - 2);
+                break;
+            case OptionsPart.Larger:
+                annotations.SetTextSize(annotations.FontSize + 2);
+                break;
+            case OptionsPart.Bold:
+                annotations.ToggleBold();
+                break;
+            case OptionsPart.Plate:
+                annotations.TogglePlate();
+                break;
+            default:
+                state.Menu = OptionsMenu.Open(part, bar, annotations, state.ScreenWidth, state.ScreenHeight);
+                break;
+        }
+    }
+
     /// <summary>正在写的文字排好版的样子，连同输入法还没上屏的字。</summary>
     private readonly record struct TextView(
-        string Text, IReadOnlyList<TextLayout.Line> Lines, double Size, Ta.Core.Agent.AnnotationPoint Origin,
+        string Text, IReadOnlyList<TextLayout.Line> Lines, TextFont Font, Ta.Core.Agent.AnnotationPoint Origin,
         int SelectionStart, int SelectionEnd, int CompositionStart, int CompositionEnd)
     {
         public static TextView? Of(OverlayState state, bool withComposition = true)
@@ -546,9 +601,12 @@ public sealed class SelectionOverlay : IDisposable
             }
 
             var room = Math.Max(editing.FontSize * 4, state.SelectionOrEmpty.Width - editing.Origin.X);
-            return new TextView(text, TextLayout.Wrap(text, editing.FontSize, room), editing.FontSize, editing.Origin,
+            var font = TextFont.Of(editing);
+            return new TextView(text, TextLayout.Wrap(text, font, room), font, editing.Origin,
                 start, end, start, start + composing.Length);
         }
+
+        public double Size => Font.Size;
 
         /// <summary>文字占的地方（选区内坐标）。</summary>
         public RectangleF Bounds
@@ -558,7 +616,7 @@ public sealed class SelectionOverlay : IDisposable
                 var width = 0;
                 foreach (var line in Lines)
                 {
-                    width = Math.Max(width, TextLayout.Offsets(Text.Substring(line.Start, line.Length), Size)[^1]);
+                    width = Math.Max(width, TextLayout.Offsets(Text.Substring(line.Start, line.Length), Font)[^1]);
                 }
 
                 return new RectangleF((float)Origin.X, (float)Origin.Y,
@@ -575,7 +633,7 @@ public sealed class SelectionOverlay : IDisposable
         }
 
         var selection = state.SelectionOrEmpty;
-        return TextLayout.IndexAt(view.Text, view.Lines, view.Size,
+        return TextLayout.IndexAt(view.Text, view.Lines, view.Font,
             point.x - selection.Left - view.Origin.X, point.y - selection.Top - view.Origin.Y);
     }
 
@@ -672,7 +730,7 @@ public sealed class SelectionOverlay : IDisposable
             for (var row = 0; row < view.Lines.Count; row++)
             {
                 var line = view.Lines[row];
-                var offsets = TextLayout.Offsets(view.Text.Substring(line.Start, line.Length), view.Size);
+                var offsets = TextLayout.Offsets(view.Text.Substring(line.Start, line.Length), view.Font);
 
                 (float From, float To)? Span(int start, int end)
                 {
@@ -696,7 +754,7 @@ public sealed class SelectionOverlay : IDisposable
         // 光标：两像素蓝色，外面一圈白，什么底色上都看得见。
         if ((Environment.TickCount64 - state.CaretSince) / CaretBlinkMs % 2 == 0)
         {
-            var at = TextLayout.CaretAt(view.Text, view.Lines, view.Size,
+            var at = TextLayout.CaretAt(view.Text, view.Lines, view.Font,
                 view.CompositionEnd > view.CompositionStart ? view.CompositionEnd : view.SelectionEnd);
             using var halo = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
             using var bar = new SolidBrush(FrameColor);
@@ -771,11 +829,12 @@ public sealed class SelectionOverlay : IDisposable
 
     /// <summary>
     /// 马赛克预览纹理：用同一个渲染器把整块选区像素化（与最终输出同算法、同块大小），
-    /// 拖动时用它当画笔纹理，所见即所得。首次使用马赛克时生成一次。
+    /// 拖动时用它当画笔纹理，所见即所得。首次使用和换力度时生成。
     /// </summary>
     private static void EnsureMosaicPreview(OverlayState state)
     {
-        if (state.MosaicPreview is not null
+        var strength = state.Annotations.MosaicStrength;
+        if ((state.MosaicPreview is not null && state.MosaicPreviewStrength == strength)
             || state.Options.AnnotationRenderer is not { } render
             || FrameCrop(state) is not { } crop)
         {
@@ -787,7 +846,7 @@ public sealed class SelectionOverlay : IDisposable
             var whole = Ta.Core.Agent.AnnotationOperation.CreateMosaic(new Ta.Core.Agent.AnnotationMosaicOperation(
                 "preview", Ta.Core.Agent.AnnotationMosaicMode.Rect,
                 new Ta.Core.Agent.AnnotationRect(0, 0, crop.Width, crop.Height), Points: null, LineWidth: 0,
-                AnnotationSession.MosaicBlockSize * state.FrameScale));
+                AnnotationSession.MosaicBlocks[strength] * state.FrameScale));
 
             using var pixelated = render(crop, new[] { whole });
             var bitmap = ToolbarPainter.ToBitmap(pixelated);
@@ -797,8 +856,11 @@ public sealed class SelectionOverlay : IDisposable
                 brush.ScaleTransform((float)(1 / state.FrameScale), (float)(1 / state.FrameScale));
             }
 
+            state.MosaicPreview?.Dispose();
+            state.MosaicPreviewImage?.Dispose();
             state.MosaicPreviewImage = bitmap;
             state.MosaicPreview = brush;
+            state.MosaicPreviewStrength = strength;
         }
         catch (Exception error)
         {
@@ -815,6 +877,7 @@ public sealed class SelectionOverlay : IDisposable
             if (States.TryRemove(_hwnd, out var state))
             {
                 state.IsFinished = true;
+                TextStyle = state.Annotations.Style;
                 state.TextInput?.Dispose();
                 state.TextInput = null;
                 state.TextImage?.Image.Dispose();
@@ -908,13 +971,22 @@ public sealed class SelectionOverlay : IDisposable
                 var options = state.OptionsBar;
                 var hoverSize = options?.HitSize(point.x, point.y) ?? -1;
                 var hoverColor = options?.HitColor(point.x, point.y) ?? -1;
+                var hoverPart = options?.HitPart(point.x, point.y);
+                var hoverMenu = state.Menu?.HitTest(point.x, point.y) ?? -1;
                 var changed = hover != state.ToolbarHover
+                              || hoverPart != state.OptionsHoverPart
+                              || hoverMenu != (state.Menu?.Hover ?? -1)
                               || hoverSize != state.OptionsHoverSize
                               || hoverColor != state.OptionsHoverColor
                               || model.Phase != SelectionPhase.Selected;
                 state.ToolbarHover = hover;
                 state.OptionsHoverSize = hoverSize;
                 state.OptionsHoverColor = hoverColor;
+                state.OptionsHoverPart = hoverPart;
+                if (state.Menu is { } openMenu)
+                {
+                    openMenu.Hover = hoverMenu;
+                }
 
                 model.MouseMove(point.x, point.y);
 
@@ -930,6 +1002,30 @@ public sealed class SelectionOverlay : IDisposable
             case Native.WM_LBUTTONDOWN:
             {
                 var point = LParamToPoint(lParam);
+
+                // 开着小菜单：点里面是选，点外面只是关掉它。
+                if (state.Menu is { } menu)
+                {
+                    if (menu.Contains(point.x, point.y))
+                    {
+                        if (menu.HitTest(point.x, point.y) is >= 0 and var choice)
+                        {
+                            menu.Apply(choice, state.Annotations);
+                            state.Menu = null;
+                            ShowNewStyle(state);
+                        }
+
+                        return IntPtr.Zero;
+                    }
+
+                    state.Menu = null;
+                    Invalidate(state);
+                    if (state.OptionsBar is not { } under || !under.Contains(point.x, point.y)
+                        || under.HitPart(point.x, point.y) == menu.Part)
+                    {
+                        return IntPtr.Zero;
+                    }
+                }
 
                 // 正在写字：点颜色和大小只改样子；点字里面挪光标；点别处先收尾，所以写完直接点“完成”也不丢字。
                 if (state.IsTextEditing && state.OptionsBar?.Contains(point.x, point.y) != true)
@@ -994,7 +1090,11 @@ public sealed class SelectionOverlay : IDisposable
 
                 if (state.OptionsBar is { } optionsBar && optionsBar.Contains(point.x, point.y))
                 {
-                    if (optionsBar.HitSize(point.x, point.y) is >= 0 and var size)
+                    if (optionsBar.HitPart(point.x, point.y) is { } part)
+                    {
+                        ClickPart(state, optionsBar, part);
+                    }
+                    else if (optionsBar.HitSize(point.x, point.y) is >= 0 and var size)
                     {
                         state.Annotations.SelectSize(size);
                     }
@@ -1005,15 +1105,17 @@ public sealed class SelectionOverlay : IDisposable
                         {
                             state.Annotations.SelectEmoji(swatch);
                         }
+                        else if (state.Annotations.ActiveTool == AnnotationTool.Mosaic)
+                        {
+                            state.Annotations.SelectMosaicStrength(swatch);
+                        }
                         else
                         {
                             state.Annotations.SelectColor(swatch);
                         }
                     }
 
-                    RefreshAnnotationLayer(state, exceptIndex: state.Annotations.EditingIndex);
-                    OnTextChanged(state);
-                    Invalidate(state);
+                    ShowNewStyle(state);
                     return IntPtr.Zero;
                 }
 
@@ -1188,6 +1290,13 @@ public sealed class SelectionOverlay : IDisposable
                 // 选着标注工具时双击属于画图（例如快速点两下画笔），不完成。
                 // 双击在某个标注上时也不完成（那是在点选/拖动标注）。
                 var point = LParamToPoint(lParam);
+
+                // 在小工具栏上连点（比如一直点“大一点”），每一下都算。
+                if (state.Menu is not null || state.OptionsBar?.Contains(point.x, point.y) == true)
+                {
+                    return WndProc(hwnd, Native.WM_LBUTTONDOWN, wParam, lParam);
+                }
+
                 var selectionRect = state.SelectionOrEmpty;
 
                 // 双击写好的字 = 改它。
@@ -1261,6 +1370,16 @@ public sealed class SelectionOverlay : IDisposable
 
                 return IntPtr.Zero;
             }
+
+            case 0x020A: // WM_MOUSEWHEEL：滚动小菜单
+                if (state.Menu is { } scrolled)
+                {
+                    scrolled.Scroll((short)(wParam.ToInt64() >> 16) > 0 ? -2 : 2);
+                    scrolled.Hover = scrolled.HitTest(state.Cursor.x, state.Cursor.y);
+                    Invalidate(state);
+                }
+
+                return IntPtr.Zero;
 
             case 0x0113: // WM_TIMER：光标闪
                 Invalidate(state);
@@ -1349,7 +1468,8 @@ public sealed class SelectionOverlay : IDisposable
     {
         var cursor = state.Cursor;
         if (state.Toolbar?.HitTest(cursor.x, cursor.y) >= 0
-            || state.OptionsBar?.Contains(cursor.x, cursor.y) == true)
+            || state.OptionsBar?.Contains(cursor.x, cursor.y) == true
+            || state.Menu?.Contains(cursor.x, cursor.y) == true)
         {
             return Native.IDC_ARROW;
         }
@@ -1482,7 +1602,8 @@ public sealed class SelectionOverlay : IDisposable
                     if (state.OptionsBar is { } optionsBar)
                     {
                         ToolbarPainter.DrawOptions(graphics, optionsBar, state.Annotations,
-                            state.OptionsHoverSize, state.OptionsHoverColor);
+                            state.OptionsHoverSize, state.OptionsHoverColor, state.OptionsHoverPart, state.Menu?.Part);
+                        state.Menu?.Draw(graphics, state.Annotations);
                     }
                 }
             }

@@ -71,14 +71,13 @@ internal static class GlyphRasterizer
     /// 取一段文字的字形轮廓，坐标已换算到「左上原点、Y 向下」的画布空间，
     /// 第一条基线落在 y = 0（调用方再平移到 origin.y + fontSize）。
     /// </summary>
-    public static IReadOnlyList<TextContour> Outlines(string text, double fontSize, bool bold)
+    public static IReadOnlyList<TextContour> Outlines(string text, double fontSize, bool bold, string? font = null)
     {
         if (string.IsNullOrEmpty(text) || fontSize <= 0)
         {
             return [];
         }
 
-        var face = SystemUiFace.Value;
         var contours = new List<TextContour>();
         var lineAdvance = fontSize * LineSpacingFactor;
         var lineIndex = 0;
@@ -90,7 +89,7 @@ internal static class GlyphRasterizer
 
             foreach (var unit in line)
             {
-                var glyph = TryGetGlyph(face, fontSize, bold, unit);
+                var glyph = TryGetGlyph(Ta.Platform.Overlay.TextLayout.FaceOf(unit, font, bold), fontSize, bold, unit);
                 if (glyph is null)
                 {
                     continue;

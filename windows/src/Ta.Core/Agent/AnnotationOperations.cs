@@ -66,12 +66,17 @@ public sealed record AnnotationStrokeOperation(
     bool Dashed);
 
 /// <summary>文字操作。对应 Mac: AnnotationTextOperation。</summary>
+/// <param name="Font">字体名；null 是系统默认字体（snapkit U5）。</param>
+/// <param name="Plate">字后面垫一块底色：深色字垫白，浅色字垫黑（snapkit U5）。</param>
 public sealed record AnnotationTextOperation(
     string Id,
     AnnotationPoint Origin,
     string Text,
     AnnotationColor Color,
-    double FontSize);
+    double FontSize,
+    string? Font = null,
+    bool Bold = false,
+    bool Plate = false);
 
 /// <summary>编号操作。对应 Mac: AnnotationNumberOperation。</summary>
 public sealed record AnnotationNumberOperation(

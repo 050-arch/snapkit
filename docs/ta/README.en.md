@@ -1,26 +1,26 @@
 <div align="center">
 
-<img src="./Resources/Brand/Ta-AppIcon.png" width="128" alt="Ta Logo">
+<img src="../../Resources/Brand/Ta-AppIcon.png" width="128" alt="Ta Logo">
 
 # Ta · 拓
 
 ### A thousand years ago, ink lifted words from stone. Today, AI lifts information from your screen.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-D6402F.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-D6402F.svg)](../../LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14%2B-1A1A1A.svg)](https://www.apple.com/macos/)
-[![Platform: Windows 10 2004+](https://img.shields.io/badge/Windows-10%202004%2B-1A1A1A.svg)](./windows)
+[![Platform: Windows 10 2004+](https://img.shields.io/badge/Windows-10%202004%2B-1A1A1A.svg)](../../windows)
 [![Swift: 6.2](https://img.shields.io/badge/Swift-6.2-F05138.svg)](https://www.swift.org/)
 [![Release: v1.0.1](https://img.shields.io/badge/Release-v1.0.1-C98B2E.svg)](https://github.com/kangarooking/Ta/releases/tag/v1.0.1)
 
 **An AI-native screenshot tool: capture, OCR, understand images, translate, stitch, pin, and annotate in one flow.**
 
-Ta ships for macOS 14+ today, and a **Windows preview** (a .NET 8 port, source in [`windows/`](./windows)) is available for download.
+Ta ships for macOS 14+ today, and a **Windows preview** (a .NET 8 port, source in [`windows/`](../../windows)) is available for download.
 
 [简体中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md)
 
 </div>
 
-![Ta home screen](./docs/brand/Ta-home-preview.png)
+![Ta home screen](../../docs/brand/Ta-home-preview.png)
 
 ## More than a thousand years ago, China had its own kind of “screenshot”
 
@@ -68,24 +68,24 @@ Every image below was captured from the current working version of Ta.
   <tr>
     <td width="50%" valign="top">
       <strong>Capture once, choose what happens next</strong><br><br>
-      <img src="./docs/showcase/02-capture-toolbar.png" alt="Ta universal capture toolbar">
+      <img src="../../docs/showcase/02-capture-toolbar.png" alt="Ta universal capture toolbar">
       <br>Extract text, use AI vision, translate, copy, pin, annotate, beautify, or save without leaving the capture flow.
     </td>
     <td width="50%" valign="top">
       <strong>Bring your own AI model</strong><br><br>
-      <img src="./docs/showcase/05-ai-model-settings.png" alt="Ta AI model settings">
+      <img src="../../docs/showcase/05-ai-model-settings.png" alt="Ta AI model settings">
       <br>Choose from multiple provider protocols while keeping API keys in macOS Keychain.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>Annotate in place</strong><br><br>
-      <img src="./docs/showcase/03-annotation-tools.png" alt="Ta in-place annotation toolbar">
+      <img src="../../docs/showcase/03-annotation-tools.png" alt="Ta in-place annotation toolbar">
       <br>Add arrows, text, highlights, two kinds of mosaic, and resize objects directly over the original capture.
     </td>
     <td width="50%" valign="top">
       <strong>Keep references in view</strong><br><br>
-      <img src="./docs/showcase/04-pin-image.png" alt="Ta pinned image example">
+      <img src="../../docs/showcase/04-pin-image.png" alt="Ta pinned image example">
       <br>Pins stay on top and can be moved, resized, faded, or dismissed with a double-click.
     </td>
   </tr>
@@ -180,7 +180,7 @@ The installer supports both Apple Silicon and Intel Macs. Open the DMG and drag 
 
 > This Windows preview has known issues: later Agent annotations can remove earlier redactions; clearing the Agent cache or log in Settings does not clear the real files; shortcut changes may fail to reload. Read the [known issues and verification scope](https://github.com/kangarooking/Ta/releases/tag/windows-v0.1.0) before use.
 
-For Windows 10 version 2004 or later, and Windows 11. The package **bundles the .NET runtime and needs no installation**: after unzipping, run `Ta.Shell.exe` first (tray icon and global shortcuts), then `Ta.Settings.exe` (panel and settings). It is built from [`windows/`](./windows) and is not code-signed, so SmartScreen may warn on first launch — choose **Run anyway**.
+For Windows 10 version 2004 or later, and Windows 11. The package **bundles the .NET runtime and needs no installation**: after unzipping, run `Ta.Shell.exe` first (tray icon and global shortcuts), then `Ta.Settings.exe` (panel and settings). It is built from [`windows/`](../../windows) and is not code-signed, so SmartScreen may warn on first launch — choose **Run anyway**.
 
 ### Build from source
 
@@ -231,7 +231,7 @@ ta capture frontmost --json
 ta ocr last --json
 ```
 
-Use **Settings → Agent** to disable automation, deny cloud processing, block sensitive apps by bundle ID, clear temporary artifacts, and inspect redacted recent calls. See the [Agent integration guide](./docs/agent-integration.md) for CLI, Skill, and DeepSeek Harness installation.
+Use **Settings → Agent** to disable automation, deny cloud processing, block sensitive apps by bundle ID, clear temporary artifacts, and inspect redacted recent calls. See the [Agent integration guide](../../docs/agent-integration.md) for CLI, Skill, and DeepSeek Harness installation.
 
 ## Privacy and security
 
@@ -277,12 +277,12 @@ Known limitations:
 
 ## Documentation
 
-- [Product requirements (Chinese)](./AI截图软件-产品需求文档-PRD-v1.0.md)
-- [Market and user pain-point research (Chinese)](./AI截图软件市场与用户痛点调研.md)
-- [Alpha verification](./docs/alpha-verification.md)
-- [Scrolling capture acceptance matrix](./docs/long-capture-acceptance-matrix.md)
-- [PaddleOCR add-on specification](./docs/ocr-enhancement-pack-spec.md)
-- [Agent Skill, CLI, and DeepSeek Harness integration guide](./docs/agent-integration.md)
+- [Product requirements (Chinese)](../../AI截图软件-产品需求文档-PRD-v1.0.md)
+- [Market and user pain-point research (Chinese)](../../AI截图软件市场与用户痛点调研.md)
+- [Alpha verification](../../docs/alpha-verification.md)
+- [Scrolling capture acceptance matrix](../../docs/long-capture-acceptance-matrix.md)
+- [PaddleOCR add-on specification](../../docs/ocr-enhancement-pack-spec.md)
+- [Agent Skill, CLI, and DeepSeek Harness integration guide](../../docs/agent-integration.md)
 
 ## Vision: screenshots as an Agent's eyes
 
@@ -311,13 +311,13 @@ Agent features will remain permission-based, visible, and reversible. Ta should 
 - [ ] AI beautification, smart privacy redaction, and multi-size generation
 - [ ] History, search, and result re-copy
 - [ ] Confirmable and reversible screenshot Agent workflows
-- [x] Windows version (.NET 8 port, see [`windows/`](./windows))
+- [x] Windows version (.NET 8 port, see [`windows/`](../../windows))
 - [x] Universal macOS DMG, ZIP, and checksums
 - [ ] Developer ID signing and Apple notarization
 
 ## Free, open source, and built together
 
-Ta is free and open source under the [MIT License](./LICENSE). Anyone can download the source, build it, use it, modify it, and redistribute it.
+Ta is free and open source under the [MIT License](../../LICENSE). Anyone can download the source, build it, use it, modify it, and redistribute it.
 
 If your screenshot workflow has a problem Ta does not solve yet, open an Issue. If you would like to help improve it, pull requests are welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) before making changes, and include tests or reproducible validation steps for behavioral changes.
 
@@ -359,4 +359,4 @@ If Ta helps you, consider giving the project a Star.
 
 ## License
 
-MIT. See [LICENSE](./LICENSE).
+MIT. See [LICENSE](../../LICENSE).

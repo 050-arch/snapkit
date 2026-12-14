@@ -1,26 +1,26 @@
 <div align="center">
 
-<img src="./Resources/Brand/Ta-AppIcon.png" width="128" alt="Ta ロゴ">
+<img src="../../Resources/Brand/Ta-AppIcon.png" width="128" alt="Ta ロゴ">
 
 # 拓 · Ta
 
 ### 千年前、紙と墨は石の文字を拓き取った。今、AI が画面の情報を拓き取る。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-D6402F.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-D6402F.svg)](../../LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/macOS-14%2B-1A1A1A.svg)](https://www.apple.com/macos/)
-[![Platform: Windows 10 2004+](https://img.shields.io/badge/Windows-10%202004%2B-1A1A1A.svg)](./windows)
+[![Platform: Windows 10 2004+](https://img.shields.io/badge/Windows-10%202004%2B-1A1A1A.svg)](../../windows)
 [![Swift: 6.2](https://img.shields.io/badge/Swift-6.2-F05138.svg)](https://www.swift.org/)
 [![Release: v1.0.1](https://img.shields.io/badge/Release-v1.0.1-C98B2E.svg)](https://github.com/kangarooking/Ta/releases/tag/v1.0.1)
 
 **キャプチャ、OCR、AI 画像理解、翻訳、スクロールキャプチャ、ピン留め、注釈を一つの流れにまとめた AI ネイティブ・スクリーンショットツールです。**
 
-macOS 14+ 版を公開中です。**Windows プレビュー版**（.NET 8 への移植、ソースは [`windows/`](./windows)）もダウンロードできます。
+macOS 14+ 版を公開中です。**Windows プレビュー版**（.NET 8 への移植、ソースは [`windows/`](../../windows)）もダウンロードできます。
 
 [简体中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md)
 
 </div>
 
-![Ta ホーム画面](./docs/brand/Ta-home-preview.png)
+![Ta ホーム画面](../../docs/brand/Ta-home-preview.png)
 
 ## 千年以上前、中国には「スクリーンショット」の原型があった
 
@@ -68,24 +68,24 @@ AI ネイティブとは、従来のスクリーンショットアプリにチ�
   <tr>
     <td width="50%" valign="top">
       <strong>一度囲んで、次の操作を選ぶ</strong><br><br>
-      <img src="./docs/showcase/02-capture-toolbar.png" alt="Ta 共通キャプチャツールバー">
+      <img src="../../docs/showcase/02-capture-toolbar.png" alt="Ta 共通キャプチャツールバー">
       <br>文字抽出、AI 画像認識、翻訳、コピー、ピン留め、注釈、美化、保存へそのまま進めます。
     </td>
     <td width="50%" valign="top">
       <strong>自分の AI モデルを設定</strong><br><br>
-      <img src="./docs/showcase/05-ai-model-settings.png" alt="Ta AI モデル設定">
+      <img src="../../docs/showcase/05-ai-model-settings.png" alt="Ta AI モデル設定">
       <br>複数の Provider プロトコルに対応し、API Key は macOS Keychain に保存します。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>その場で注釈</strong><br><br>
-      <img src="./docs/showcase/03-annotation-tools.png" alt="Ta その場で使える注釈ツールバー">
+      <img src="../../docs/showcase/03-annotation-tools.png" alt="Ta その場で使える注釈ツールバー">
       <br>矢印、文字、ハイライト、二種類のモザイク、オブジェクトの直接拡大縮小に対応します。
     </td>
     <td width="50%" valign="top">
       <strong>参考画像を画面に固定</strong><br><br>
-      <img src="./docs/showcase/04-pin-image.png" alt="Ta 画像ピンの例">
+      <img src="../../docs/showcase/04-pin-image.png" alt="Ta 画像ピンの例">
       <br>画像ピンは常に手前に表示され、移動、拡大縮小、透明度変更、ダブルクリックでの終了ができます。
     </td>
   </tr>
@@ -180,7 +180,7 @@ Apple Silicon と Intel Mac の両方に対応しています。DMG を開き、
 
 > Windows プレビュー版には既知の不具合があります。Agent の追加入力で先に行ったマスキングが消える場合があり、設定画面からのキャッシュ・履歴削除は実ファイルに反映されず、ショートカットの変更が即時反映されない場合があります。[既知の問題と検証範囲](https://github.com/kangarooking/Ta/releases/tag/windows-v0.1.0)をご確認ください。
 
-Windows 10 version 2004 以降 / Windows 11 に対応しています。**.NET ランタイム同梱・インストール不要**：解凍後、まず `Ta.Shell.exe`（常駐トレイとグローバルショートカット）を起動し、次に `Ta.Settings.exe`（パネルと設定）を起動してください。[`windows/`](./windows) からビルドした Windows 移植プレビュー版で、コード署名は未実施のため、初回起動時に SmartScreen の警告が表示される場合があります。その場合は「実行」を選んでください。
+Windows 10 version 2004 以降 / Windows 11 に対応しています。**.NET ランタイム同梱・インストール不要**：解凍後、まず `Ta.Shell.exe`（常駐トレイとグローバルショートカット）を起動し、次に `Ta.Settings.exe`（パネルと設定）を起動してください。[`windows/`](../../windows) からビルドした Windows 移植プレビュー版で、コード署名は未実施のため、初回起動時に SmartScreen の警告が表示される場合があります。その場合は「実行」を選んでください。
 
 ### ソースからビルド
 
@@ -231,7 +231,7 @@ ta capture frontmost --json
 ta ocr last --json
 ```
 
-「設定 → Agent」では、自動化の無効化、クラウド処理の禁止、Bundle ID による機密 App のブロック、キャッシュ削除、内容を伏せた最近の呼び出し履歴を確認できます。CLI、Skill、DeepSeek Harness の導入手順は [Agent 統合ガイド](./docs/agent-integration.md) を参照してください。
+「設定 → Agent」では、自動化の無効化、クラウド処理の禁止、Bundle ID による機密 App のブロック、キャッシュ削除、内容を伏せた最近の呼び出し履歴を確認できます。CLI、Skill、DeepSeek Harness の導入手順は [Agent 統合ガイド](../../docs/agent-integration.md) を参照してください。
 
 ## プライバシーとセキュリティ
 
@@ -277,12 +277,12 @@ Ta v1.0.1 は現在の公開版です。Apple Silicon と Intel Mac の両方に
 
 ## ドキュメント
 
-- [製品要件（中国語）](./AI截图软件-产品需求文档-PRD-v1.0.md)
-- [市場・ユーザー課題調査（中国語）](./AI截图软件市场与用户痛点调研.md)
-- [Alpha 検証記録](./docs/alpha-verification.md)
-- [スクロールキャプチャ受け入れ基準](./docs/long-capture-acceptance-matrix.md)
-- [PaddleOCR 拡張パック仕様](./docs/ocr-enhancement-pack-spec.md)
-- [Agent Skill、CLI、DeepSeek Harness 統合ガイド](./docs/agent-integration.md)
+- [製品要件（中国語）](../../AI截图软件-产品需求文档-PRD-v1.0.md)
+- [市場・ユーザー課題調査（中国語）](../../AI截图软件市场与用户痛点调研.md)
+- [Alpha 検証記録](../../docs/alpha-verification.md)
+- [スクロールキャプチャ受け入れ基準](../../docs/long-capture-acceptance-matrix.md)
+- [PaddleOCR 拡張パック仕様](../../docs/ocr-enhancement-pack-spec.md)
+- [Agent Skill、CLI、DeepSeek Harness 統合ガイド](../../docs/agent-integration.md)
 
 ## 展望：スクリーンショットを Agent の目に
 
@@ -311,13 +311,13 @@ Agent 機能も、明確な許可、見える処理、取り消せる結果を�
 - [ ] AI 美化、スマートな個人情報マスキング、複数サイズ生成
 - [ ] 履歴、検索、結果の再コピー
 - [ ] 確認可能で取り消せるスクリーンショット Agent ワークフロー
-- [x] Windows 版（.NET 8 移植、[`windows/`](./windows)）
+- [x] Windows 版（.NET 8 移植、[`windows/`](../../windows)）
 - [x] macOS Universal DMG、ZIP、チェックサム
 - [ ] Developer ID 署名と Apple notarization
 
 ## 無料・オープンソース、そして一緒に育てる
 
-Ta は [MIT License](./LICENSE) のもとで無料公開されています。誰でもソースコードをダウンロードし、ビルド、利用、変更、再配布できます。
+Ta は [MIT License](../../LICENSE) のもとで無料公開されています。誰でもソースコードをダウンロードし、ビルド、利用、変更、再配布できます。
 
 Ta がまだ解決できていないスクリーンショットの課題があれば、Issue で教えてください。改善に参加していただける Pull Request も歓迎します。変更前に [CONTRIBUTING.md](./CONTRIBUTING.md) を読み、挙動の変更にはテストまたは再現可能な検証手順を添えてください。
 
@@ -359,4 +359,4 @@ Ta が役に立ったら、ぜひ Star をお願いします。
 
 ## License
 
-MIT。詳細は [LICENSE](./LICENSE) を参照してください。
+MIT。詳細は [LICENSE](../../LICENSE) を参照してください。
